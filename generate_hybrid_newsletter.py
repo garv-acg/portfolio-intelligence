@@ -28,7 +28,7 @@ import pandas as pd
 from app.data.earnings import get_upcoming_earnings, get_earnings_preview
 from app.data.sec_filings import get_sec_filings
 from app.data.alert_engine import latest_alerts, build_alerts, save_alerts
-from app import brief_email
+from app import brief_email, brief_weekly
 from app.data.holdings_monitor import build_holdings_change_monitor
 from app.data.portfolio_returns import compute_portfolio_returns, daily_comparison, closes_on
 from app.data.regime_engine import infer_cross_asset_regime
@@ -3427,230 +3427,17 @@ def build_hybrid_newsletter() -> tuple[str, str]:
     return html_body, text_body, port_daily, port_weekly
 
 
-def build_weekly_digest_html() -> tuple[str, float | None]:
+def build_weekly_digest_html() -> tuple[str, str, bytes | None, float | None]:
+    """The Sunday digest. Call after build_hybrid_newsletter(), whose data it reuses.
+
+    Returns (html, plain text, chart png, portfolio weekly %). Raises rather than
+    send a digest with no data behind it.
     """
-    Build a condensed weekly digest email: week performance summary at the top,
-    then a day-by-day feed of real news excerpts, grouped Mon–Fri.
-    Returns (html_body, portfolio_weekly_pct).
-    """
-    import json as _json
-    from datetime import date as _date, timedelta
-    from collections import defaultdict
-
-    today     = _date.today()
-    # Week runs Mon–Fri ending on the most recent Friday (or today if today is Mon-Fri)
-    days_back = today.weekday()  # Mon=0 … Sun=6
-    week_end  = today if today.weekday() < 5 else today - timedelta(days=today.weekday() - 4)
-    week_start = week_end - timedelta(days=4)  # Monday of the same week
-
-    holdings    = load_portfolio()
-    tickers     = [h.ticker for h in holdings]
-
-    # ── Performance data ──────────────────────────────────────────────────────
-    real_returns = compute_portfolio_returns()
-    port_weekly  = real_returns.get("weekly")
-    port_ytd     = real_returns.get("ytd")
-
-    monitor   = build_holdings_change_monitor(holdings, benchmark="SPY")
-    _require_prices(holdings, monitor)
-    spy_weekly = monitor.get("spy_weekly")
-    spy_ytd    = monitor.get("spy_ytd")
-    holdings_rows = monitor.get("holdings", [])
-
-    # ── News: fetch and group by date ─────────────────────────────────────────
-    news_rows = weekly_news(tickers, limit_per_day=4)
-    by_day: dict[str, list[dict]] = defaultdict(list)
-    for row in news_rows:
-        pub = str(row.get("published", ""))[:10]
-        try:
-            d = _date.fromisoformat(pub)
-            if week_start <= d <= week_end:
-                by_day[pub].append(row)
-        except Exception:
-            pass
-
-    # Limit to 3 stories per day, prefer articles with real excerpts
-    for day in by_day:
-        by_day[day] = sorted(by_day[day], key=lambda r: (bool(r.get("excerpt")), r.get("source_rank", 0)), reverse=True)[:3]
-
-    # ── Fetch SPY daily prices for the week ───────────────────────────────────
-    import requests as _req
-    def _spy_day_move(d: _date) -> str:
-        try:
-            s = int(pd.Timestamp(d - timedelta(days=5)).timestamp())
-            e = int(pd.Timestamp(d).timestamp()) + 86400
-            r = _req.get("https://query1.finance.yahoo.com/v8/finance/chart/SPY",
-                params={"period1": s, "period2": e, "interval": "1d"},
-                headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-            closes = r.json()["chart"]["result"][0]["indicators"]["quote"][0]["close"]
-            closes = [c for c in closes if c is not None]
-            if len(closes) >= 2:
-                chg = (closes[-1] / closes[-2] - 1) * 100
-                return f"{chg:+.2f}%"
-        except Exception:
-            pass
-        return ""
-
-    # ── Holding week moves ────────────────────────────────────────────────────
-    pnl_map = _position_pnl(holdings, holdings_rows)
-    holding_week_rows = sorted(holdings_rows, key=lambda r: r.get("portfolio_weight_pct") or 0, reverse=True)
-
-    # ── HTML ──────────────────────────────────────────────────────────────────
-    def _sign_css(v):
-        if v is None: return ""
-        return "c-up" if v >= 0 else "c-dn"
-
-    def _fmt_pct(v):
-        if v is None: return "—"
-        return f"{'+' if v >= 0 else ''}{v:.2f}%"
-
-    try:
-        comparison = daily_comparison()
-        if comparison:
-            spy_weekly = brief_email._spy_over(comparison, 7)
-            spy_ytd = brief_email._spy_over(comparison, "ytd")
-    except Exception as exc:
-        print(f"[weekly] S&P comparison unavailable, using price-only figures: {exc}")
-
-    # Performance header table
-    perf_html = _perf_summary_html(
-        None, port_weekly, None, port_ytd,
-        None, spy_weekly,  None, spy_ytd,
-    )
-
-    # Holdings week moves table
-    # Five columns so it fits a phone; weight and distance from the high sit under the ticker.
-    cell = "padding:8px 2px;font-size:12px;border-bottom:1px solid #f1f5f9;text-align:right;white-space:nowrap;"
-
-    def _row(r):
-        gain = pnl_map.get(str(r.get("ticker", "")).upper(), {}).get("unreal_pct")
-        note = []
-        if r.get("portfolio_weight_pct") is not None:
-            note.append(f"{r['portfolio_weight_pct']:.0f}% of portfolio")
-        if r.get("distance_from_52w_high_pct") is not None:
-            note.append(f"{abs(r['distance_from_52w_high_pct']):.0f}% off high")
-        moves = [r.get("weekly_move_pct"), r.get("monthly_move_pct"), r.get("ytd_move_pct"), gain]
-        return (
-            f"<tr><td style='{cell}text-align:left;'><strong>{esc(r.get('ticker', ''))}</strong>"
-            f"<div style='font-size:10px;color:#64748b;'>{'<br>'.join(note)}</div></td>"
-            + "".join(f"<td style='{cell}'>{_fmt_pct(v)}</td>" for v in moves)
-            + "</tr>"
-        )
-
-    holdings_html = (
-        "<table width='100%' cellpadding='0' cellspacing='0' style='border-collapse:collapse;'><tr>"
-        + "".join(
-            f"<th style='{cell}color:#64748b;{'text-align:left;' if c == 'Stock' else ''}'>{c}</th>"
-            for c in ["Stock", "Week", "Month", "Year", "Gain"]
-        )
-        + "</tr>" + "".join(_row(r) for r in holding_week_rows) + "</table>"
-    )
-
-    # Day-by-day news section
-    day_sections = ""
-    weekdays = []
-    d = week_start
-    while d <= week_end:
-        if d.weekday() < 5:
-            weekdays.append(d)
-        d += timedelta(days=1)
-
-    for day in weekdays:
-        day_str  = day.isoformat()
-        day_label = day.strftime("%A, %B %d")
-        stories  = by_day.get(day_str, [])
-        spy_move = _spy_day_move(day)
-        spy_badge = ""
-        if spy_move:
-            css = "move-positive" if spy_move.startswith("+") else "move-negative"
-            spy_badge = f"<span class='move-pill {css}' style='font-size:11px;margin-left:8px;'>{spy_move} SPY</span>"
-
-        if not stories:
-            stories_html = "<p class='muted' style='font-size:13px;'>No major stories found for this session.</p>"
-        else:
-            items = []
-            for s in stories:
-                ticker_tag = ""
-                if s.get("ticker") and s["ticker"] != "market":
-                    ticker_tag = f"<span class='tag' style='font-size:10px;margin-right:6px;'>{esc(s['ticker'])}</span>"
-                excerpt = s.get("excerpt","").strip()
-                excerpt_html = f"<p style='margin:4px 0 0;font-size:12px;color:#64748b;line-height:1.5;'>{esc(excerpt)}</p>" if excerpt else ""
-                link = s.get("link","")
-                title_html = (
-                    f"<a href='{esc(link)}' style='color:#0369a1;font-weight:600;font-size:13px;text-decoration:none;'>{esc(s['title'])}</a>"
-                    if link else f"<strong style='font-size:13px;'>{esc(s['title'])}</strong>"
-                )
-                source = s.get("source","")
-                source_html = f" <span style='color:#94a3b8;font-size:11px;'>— {esc(source)}</span>" if source else ""
-                items.append(
-                    f"<div style='padding:10px 0;border-bottom:1px solid #f1f5f9;'>"
-                    f"{ticker_tag}{title_html}{source_html}"
-                    f"{excerpt_html}"
-                    f"</div>"
-                )
-            stories_html = "".join(items)
-
-        day_sections += (
-            f"<div style='margin-bottom:6px;'>"
-            f"<div style='font-size:11px;font-weight:700;color:#0369a1;text-transform:uppercase;"
-            f"letter-spacing:.10em;padding:10px 0 6px;border-bottom:2px solid #e2e8f0;'>"
-            f"{esc(day_label)}{spy_badge}</div>"
-            f"{stories_html}"
-            f"</div>"
-        )
-
-    generated_at = today.strftime("%B %d, %Y")
-    week_label   = f"{week_start.strftime('%b %d')} – {week_end.strftime('%b %d, %Y')}"
-
-    html_body = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-{_CSS}</head>
-<body bgcolor="#f0f4f8" style="margin:0;padding:0;background:#f0f4f8;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f0f4f8">
-<tr><td align="center" style="padding:24px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;">
-<tr><td>
-
-<div class="header">
-  <div class="eyebrow">Weekly Portfolio Digest</div>
-  <h1>Week of {esc(week_label)}</h1>
-  <div class="subtitle">Performance · market narrative · what drove each session</div>
-  <div class="generated">Generated {esc(generated_at)}</div>
-</div>
-
-</td></tr></table>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:640px;">
-<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;" class="card">
-  <h2>Week Performance</h2>
-  {perf_html}
-</td></tr></table>
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0;max-width:640px;">
-<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;" class="card">
-  <h2>Your Holdings</h2>
-  {holdings_html}
-</td></tr></table>
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0;max-width:640px;">
-<tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;" class="card">
-  <h2>Day-by-Day</h2>
-  <p class="muted">What moved markets each session and how it touched your holdings.</p>
-  {day_sections}
-</td></tr></table>
-
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0;max-width:640px;">
-<tr><td style="padding:12px;text-align:center;color:#64748b;font-size:11px;font-family:-apple-system,sans-serif;border-top:1px solid #e2e8f0;">
-  Factual monitoring only. No investment advice or recommendations.
-</td></tr></table>
-
-</td></tr></table>
-</body>
-</html>"""
-
-    return html_body, port_weekly
+    if not _DASHBOARD_CACHE:
+        raise RuntimeError("No dashboard data from this run, so no weekly digest was built.")
+    news = weekly_news([h.ticker for h in load_portfolio()], limit_per_day=4)
+    html, text, chart = brief_weekly.render(_DASHBOARD_CACHE, news)
+    return html, text, chart, _DASHBOARD_CACHE["performance"]["week"]["portfolio"]
 
 
 def build_and_save_newsletter(weekly: bool = False) -> None:
@@ -3664,11 +3451,16 @@ def build_and_save_newsletter(weekly: bool = False) -> None:
         text_body = text_body.replace(bad, good)
 
     if weekly:
-        weekly_html, portfolio_weekly_pct = build_weekly_digest_html()
+        weekly_html, weekly_text, chart, portfolio_weekly_pct = build_weekly_digest_html()
         for bad, good in _MOJIBAKE.items():
             weekly_html = weekly_html.replace(bad, good)
         (OUTPUT_DIR / "weekly_digest.html").write_text(weekly_html, encoding="utf-8")
         (OUTPUT_DIR / "latest_newsletter.html").write_text(weekly_html, encoding="utf-8")
+        # Without this the weekly email's plain-text part would be the daily one.
+        (OUTPUT_DIR / "latest_newsletter.txt").write_text(weekly_text, encoding="utf-8")
+        (OUTPUT_DIR / "chart.png").unlink(missing_ok=True)
+        if chart:
+            (OUTPUT_DIR / "chart.png").write_bytes(chart)
         (OUTPUT_DIR / "meta.json").write_text(
             _json.dumps({
                 "portfolio_daily_pct":  portfolio_daily_pct,

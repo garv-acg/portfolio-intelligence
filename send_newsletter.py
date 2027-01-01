@@ -52,7 +52,7 @@ else:
     _emoji = ""
 
 if _is_weekly:
-    SUBJECT = f"{_emoji} Weekly Portfolio Digest — Week of {date.today().strftime('%B %d, %Y')}".strip()
+    SUBJECT = f"{_emoji} Weekly Portfolio Digest — Week ending {date.today().strftime('%B %d, %Y')}".strip()
 else:
     SUBJECT = f"{_emoji} Daily Portfolio Brief — {date.today().strftime('%B %d, %Y')}".strip()
 
