@@ -61,8 +61,8 @@
   function moveTable() {
     const all = moves().sort((a, b) => a.points - b.points);
     const widest = Math.max(...all.map((h) => Math.abs(h.points))) || 1;
-    return `<table class="moves"><caption class="sr">Each holding’s effect on today, its move and its weight</caption>${all.map((h) =>
-      `<tr><th scope="row"><button type="button" class="ticker" data-stock="${esc(h.ticker)}">${esc(h.ticker)}</button></th>
+    return `<table class="moves"><caption class="sr">Each holding’s effect on today, its move and its weight</caption>${all.map((h, i) =>
+      `<tr style="--i:${i}"><th scope="row"><button type="button" class="ticker" data-stock="${esc(h.ticker)}">${esc(h.ticker)}</button></th>
        <td class="bar" aria-label="${h.points.toFixed(2)} points"><span class="${tone(h.points)}" style="--w:${((Math.abs(h.points) / widest) * 50).toFixed(1)}%"></span></td>
        <td class="${tone(h.daily_pct)}">${pct(h.daily_pct)}</td><td>${num(h.weight_pct) ? h.weight_pct.toFixed(0) + "%" : "n/a"}</td></tr>`).join("")}</table>`;
   }
@@ -96,7 +96,7 @@
     const facts = [
       ["Price", price(h.price)], ["Share of portfolio", num(h.weight_pct) ? h.weight_pct.toFixed(0) + "%" : "n/a"],
       ["Your average cost", showValue ? price(h.cost_basis) : "$•••"], ["Your gain", `<span class="${tone(h.pnl_pct)}">${pct(h.pnl_pct, 1)}</span>`],
-      ["From 52-week high", pct(h.dist_52w_high_pct, 1)], ["Next earnings", next ? short(next.Date) : "not scheduled"],
+      ["From 52-week high", pct(h.dist_52w_high_pct, 1)], ["Next earnings", next ? `${short(next.Date)} (estimated)` : "not scheduled"],
     ];
 
     const dialog = document.createElement("dialog");
@@ -125,7 +125,7 @@
   function upcoming() {
     const known = (v) => v && String(v).toUpperCase() !== "N/A";
     const today = asDate(data.generated_at);
-    const events = (data.catalysts || []).map((e) => ({ date: e.Date, name: `${e.Ticker} earnings`, sub: "" })).concat(
+    const events = (data.catalysts || []).map((e) => ({ date: e.Date, name: `${e.Ticker} earnings (estimated date)`, sub: "" })).concat(
       (data.macro_events || []).map((m) => ({
         date: m.release_date, name: m.event,
         sub: [["Last", m.actual], ["Expected", m.expected], ["Before that", m.prior]].filter(([, v]) => known(v)).map(([k, v]) => `${k} ${v}`).join(", "),
@@ -190,7 +190,11 @@
     "World news": () => news((data.global_news || []).slice(0, 8)),
   };
 
+  let intro = true;   // bars grow once, not again when you toggle value or theme
+
   function render() {
+    app.classList.toggle("intro", intro);
+    intro = false;
     const open = [...app.querySelectorAll("details[open] summary")].map((s) => s.textContent);
     const p = periods();
     const when = new Date(data.generated_at);

@@ -61,7 +61,7 @@ def _stocks(data, news, since):
 
 def _ahead(data, start, days=10):
     end = start + timedelta(days=days)
-    events = [(_day(e.get("Date")), f"{e.get('Ticker')} reports earnings") for e in data.get("catalysts", [])]
+    events = [(_day(e.get("Date")), f"{e.get('Ticker')} reports earnings (estimated date)") for e in data.get("catalysts", [])]
     # Official releases never fall on a weekend, so a weekend date in the calendar file is a mistake.
     events += [(d, str(m.get("event"))) for m in data.get("macro_events", [])
                if (d := _day(m.get("release_date"))) and d.weekday() < 5]

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
 
-  const { esc, num, pct, tone, asDate, short, link, lineChart, SPY_LINE } = window.PI;
+  const { esc, num, pct, tone, asDate, short, link, lineChart, SPY_LINE, still, fadeIn, reorder } = window.PI;
   const main = document.getElementById("main");
   const $ = (sel, root = main) => root.querySelector(sel);
   const $$ = (sel, root = main) => [...root.querySelectorAll(sel)];
@@ -84,6 +84,7 @@
     box.innerHTML = `<p class="muted" role="status">${waiting}</p>`;
     try {
       await work();
+      fadeIn(box);
     } catch (err) {
       box.innerHTML = `<p class="note" role="alert">${esc(err.message)}</p>`;
     }
@@ -104,6 +105,7 @@
     $$("[data-tab]", box).forEach((b) => (b.onclick = () => {
       $$("[data-tab]", box).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
       draw[b.dataset.tab](panel);
+      fadeIn(panel);
     }));
     draw[names[0]](panel);
   }
@@ -221,6 +223,9 @@
         }
       }
       drawHoldings(owned, [trade].concat(trades), today, note);
+      // Point out the row that just changed.
+      if (!still()) $$("#own tbody tr").find((tr) => tr.cells[0].textContent === trade.ticker)
+        ?.animate([{ backgroundColor: "color-mix(in srgb, var(--spy) 28%, transparent)" }, { backgroundColor: "transparent" }], { duration: 1600, easing: "ease-out" });
       $("#own-msg").scrollIntoView({ block: "center" });
     };
   }
@@ -283,7 +288,7 @@
           `<button type="button" class="ticker" data-stock="${esc(r.ticker)}" aria-pressed="false">${esc(r.ticker)}</button>`,
           colored(r.own), num(r.own) && num(spy) ? colored(r.own - spy) : "n/a"]))}
         <h2 id="chart-title"></h2><div class="chart" id="stock-chart"></div>`;
-      $$("[data-period]", box).forEach((b) => (b.onclick = () => { state.period = b.dataset.period; draw(); $(`[data-period="${state.period}"]`, box).focus(); }));
+      $$("[data-period]", box).forEach((b) => (b.onclick = () => { state.period = b.dataset.period; reorder(box, draw); $(`[data-period="${state.period}"]`, box).focus(); }));
       $$("[data-stock]", box).forEach((b) => (b.onclick = () => { state.stock = b.dataset.stock; chart(); $("#chart-title", box).scrollIntoView({ block: "nearest" }); }));
       chart();
     }

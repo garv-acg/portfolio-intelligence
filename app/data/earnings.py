@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import os
 from datetime import date, timedelta
+from pathlib import Path
 
 import yfinance as yf
+from dotenv import load_dotenv
+
+# The backup sources read their keys from .env. The pipeline asks for earnings
+# before anything else has loaded it, so load it here.
+load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
 
 def _fetch_av_earnings(tickers: list[str], days_ahead: int) -> list[dict]:
@@ -40,8 +47,75 @@ def _fetch_av_earnings(tickers: list[str], days_ahead: int) -> list[dict]:
         return []
 
 
+def _fetch_fmp_earnings(tickers: list[str], days_ahead: int) -> list[dict]:
+    """Next report date per ticker from FMP. The free plan covers only some tickers."""
+    key = os.getenv("FMP_API_KEY", "").strip()
+    if not key:
+        return []
+    import requests
+    today = date.today()
+    end = today + timedelta(days=days_ahead)
+    events = []
+    for ticker in tickers:
+        try:
+            r = requests.get("https://financialmodelingprep.com/stable/earnings",
+                             params={"symbol": ticker, "limit": 4, "apikey": key}, timeout=15)
+            if r.status_code != 200:
+                continue
+            days = sorted(date.fromisoformat(row["date"][:10]) for row in r.json())
+            next_day = next((d for d in days if d >= today), None)
+            if next_day and next_day <= end:
+                events.append({"ticker": ticker, "date": str(next_day), "source": "FMP"})
+        except Exception:
+            # Not the message: it can contain the request URL, which holds the key.
+            continue
+    return events
+
+
+# The last date each ticker was seen with, so one bad day at the sources
+# doesn't drop earnings from the dashboard and emails.
+_CACHE_FILE = Path(__file__).resolve().parents[2] / "data_cache" / "earnings_cache.json"
+
+
+def _read_cache() -> dict:
+    try:
+        data = json.loads(_CACHE_FILE.read_text())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _with_remembered(tickers: list[str], events: list[dict], days_ahead: int) -> list[dict]:
+    today = date.today()
+    end = today + timedelta(days=days_ahead)
+    cache = _read_cache()
+    found = {e["ticker"].upper() for e in events}
+    for ticker in tickers:
+        seen = cache.get(ticker.upper())
+        if ticker.upper() in found or not seen:
+            continue
+        try:
+            if today <= date.fromisoformat(seen["date"]) <= end:
+                events.append({"ticker": ticker, "date": seen["date"],
+                               "source": f"{seen['source']}, as of {seen['seen']}"})
+        except Exception:
+            continue
+    return events
+
+
+def _remember(events: list[dict]) -> None:
+    try:
+        cache = _read_cache()
+        for e in events:
+            cache[e["ticker"].upper()] = {"date": e["date"], "source": e["source"], "seen": str(date.today())}
+        _CACHE_FILE.parent.mkdir(exist_ok=True)
+        _CACHE_FILE.write_text(json.dumps(cache, indent=2))
+    except Exception:
+        pass
+
+
 def get_upcoming_earnings(tickers: list[str], days_ahead: int = 14) -> list[dict]:
-    """Best-effort earnings lookup. Tries Yahoo Finance first, then Alpha Vantage."""
+    """Best-effort earnings lookup: Yahoo, then FMP, then Alpha Vantage, then the last date seen."""
     today = date.today()
     end = today + timedelta(days=days_ahead)
     events: list[dict] = []
@@ -66,17 +140,19 @@ def get_upcoming_earnings(tickers: list[str], days_ahead: int = 14) -> list[dict
 
             if today <= earnings_day <= end:
                 events.append({"ticker": ticker, "date": str(earnings_day), "source": "Yahoo Finance"})
-        except Exception:
+        except Exception as exc:
+            print(f"Earnings: Yahoo failed for {ticker} ({type(exc).__name__})")
             continue
 
-    # If Yahoo returned nothing for any ticker, fill gaps with Alpha Vantage
-    found_tickers = {e["ticker"].upper() for e in events}
-    missing = [t for t in tickers if t.upper() not in found_tickers]
-    if missing:
-        av_events = _fetch_av_earnings(missing, days_ahead)
-        events.extend(av_events)
+    # Fill whatever is missing from the backups, in order.
+    for backup in (_fetch_fmp_earnings, _fetch_av_earnings):
+        found = {e["ticker"].upper() for e in events}
+        missing = [t for t in tickers if t.upper() not in found]
+        if missing:
+            events.extend(backup(missing, days_ahead))
 
-    return events
+    _remember(events)
+    return _with_remembered(tickers, events, days_ahead)
 
 
 def get_earnings_preview(ticker: str) -> dict:

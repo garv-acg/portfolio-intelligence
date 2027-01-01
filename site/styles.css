@@ -34,7 +34,7 @@ h2 { font-size: 22px; margin: 56px 0 14px; }
 .chart { margin-top: 40px; font-family: var(--sans); }
 .legend { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: flex-end; }
 .legend b { display: block; font-size: 28px; line-height: 1.2; }
-.legend span { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+.legend b + span { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
 .legend i { width: 18px; height: 3px; background: var(--you); }
 .ranges { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
 .ranges button { white-space: nowrap; }
@@ -97,8 +97,26 @@ footer { margin-top: 56px; font: 14px var(--sans); color: var(--muted); }
   .plot { height: 200px; }
   .periods dd { font-size: 22px; }
 }
+/* Motion. Everything here is switched off for people who ask for less of it. */
+.plot .dot { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 2px var(--bg); }
+.roll { display: inline-block; white-space: pre; }
+@media (hover: hover) and (pointer: fine) {
+  .data tbody tr:hover, .moves tr:hover, .dates li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+}
 @media (prefers-reduced-motion: no-preference) {
   details[open] > div { animation: open 180ms ease-out; }
   @keyframes open { from { opacity: 0; } }
+  button { transition: transform 120ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms ease, color 150ms ease, border-color 150ms ease; }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  .data tbody tr, .moves tr, .dates li { transition: background-color 120ms ease; }
+  .plot svg.draw { animation: draw 600ms cubic-bezier(0.23, 1, 0.32, 1); }
+  @keyframes draw { from { clip-path: inset(-5% 100% -5% 0); } to { clip-path: inset(-5% -1% -5% 0); } }
+  .roll { animation: roll 240ms cubic-bezier(0.23, 1, 0.32, 1); }
+  @keyframes roll { from { transform: translateY(45%); opacity: 0; } }
+  .intro .bar span, .meter i { animation: grow 420ms cubic-bezier(0.23, 1, 0.32, 1) both; animation-delay: calc(var(--i, 0) * 40ms); transform-origin: left; }
+  .intro .bar .down { transform-origin: right; }
+  @keyframes grow { from { transform: scaleX(0); } }
+  dialog[open] { animation: pop 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+  @keyframes pop { from { transform: scale(0.96); opacity: 0; } }
 }
 @media print { button, nav { display: none; } }

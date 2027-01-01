@@ -151,7 +151,7 @@ def _upcoming(data, prefs):
     today = _day(data["generated_at"])
     events = []
     if prefs.get("earnings_calendar", True):
-        events += [(_day(e.get("Date")), f"{e.get('Ticker')} earnings") for e in data.get("catalysts", [])]
+        events += [(_day(e.get("Date")), f"{e.get('Ticker')} earnings (estimated date)") for e in data.get("catalysts", [])]
     if prefs.get("economic_calendar", True):
         events += [(_day(m.get("release_date")), str(m.get("event"))) for m in data.get("macro_events", [])]
     return sorted(e for e in events if e[0] and 0 <= (e[0] - today).days <= 30)[:6]
@@ -177,7 +177,7 @@ def _earnings(data):
         day = _day(e.get("Date"))
         when = _short(day) if day else str(e.get("Date"))
         facts = [f"{label} {e[key]}" for label, key in (("estimate", "EPS Estimate"), ("last quarter", "Last Quarter")) if known(e.get(key))]
-        rows.append((str(e.get("Ticker")), f"reports {when}." + (f" EPS {', '.join(facts)}." if facts else "")))
+        rows.append((str(e.get("Ticker")), f"reports {when} (estimated date)." + (f" EPS {', '.join(facts)}." if facts else "")))
     return rows
 
 

@@ -35,3 +35,6 @@ package-lock.json
 
 # Rebuilt by every daily run
 output/chart.png
+
+# Last seen earnings dates, rebuilt by each run
+data_cache/earnings_cache.json

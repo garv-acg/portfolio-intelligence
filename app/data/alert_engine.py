@@ -144,7 +144,7 @@ def build_alerts(
                 severity="High" if days <= 1 else "Medium",
                 ticker=ticker,
                 title=f"{ticker} earnings approaching",
-                message=f"{ticker} has earnings in {days} day(s): {event_date.isoformat()}.",
+                message=f"{ticker} has earnings in {days} day(s): {event_date.isoformat()} (estimated date).",
                 value=float(days),
                 threshold=float(earnings_days_threshold),
                 source=_get(item, "source", "Earnings Calendar"),

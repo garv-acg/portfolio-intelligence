@@ -207,9 +207,9 @@ def fetch_fred_latest(series_id: str) -> str:
 
 # FRED series IDs for key macro events
 _FRED_SERIES = {
-    "CPI Inflation":  ("CPIAUCSL", lambda v: f"{float(v):.1f}"),
-    "PCE Inflation":  ("PCEPI",    lambda v: f"{float(v):.1f}"),
-    "Jobs Report":    ("PAYEMS",   lambda v: f"{int(float(v)):,}K"),
+    "CPI Inflation":  ("CPIAUCSL", lambda v: f"{float(v):.1f}%"),
+    "PCE Inflation":  ("PCEPI",    lambda v: f"{float(v):.1f}%"),
+    "Jobs Report":    ("PAYEMS",   lambda v: f"{int(float(v)):+,}K"),
     # Retail Sales: month-over-month % change computed from two consecutive readings
     # RSXFS = advance retail sales ex autos (millions USD)
     # We store the MoM % change as the actual
@@ -820,6 +820,29 @@ def fetch_analyst_ratings(tickers: list[str], days_back: int = 7) -> list[dict]:
         return []
 
 
+_FRED_UNITS = {"CPI Inflation": "pc1", "PCE Inflation": "pc1", "Jobs Report": "chg"}
+
+
+def _fred_latest_in_units(series_id: str, units: str) -> str:
+    """Latest reading from the keyed FRED API, already converted. "" on failure."""
+    try:
+        from app.config.settings import settings as _settings
+        import requests as _req
+        api_key = getattr(_settings, "fred_api_key", None)
+        if not api_key:
+            return ""
+        r = _req.get(
+            "https://api.stlouisfed.org/fred/series/observations",
+            params={"series_id": series_id, "units": units, "api_key": api_key,
+                    "file_type": "json", "sort_order": "desc", "limit": 1},
+            timeout=10,
+        )
+        value = r.json()["observations"][0]["value"]
+        return "" if value == "." else value
+    except Exception:
+        return ""
+
+
 def refresh_macro_calendar_from_fred() -> None:
     """
     Updates macro_events.csv with latest FRED actuals where available.
@@ -867,8 +890,12 @@ def refresh_macro_calendar_from_fred() -> None:
                         changed = True
                     continue
                 else:
-                    val = fetch_fred_latest(series)
+                    val = _fred_latest_in_units(series, _FRED_UNITS[event])
                     if not val:
+                        # No live reading: show nothing rather than an old one.
+                        if str(df.loc[mask, "actual"].values[0]):
+                            df.loc[mask, "actual"] = ""
+                            changed = True
                         continue
                     display = fmt(val)
 
@@ -1007,49 +1034,48 @@ def next_fomc_meeting_date(after: "date | None" = None) -> str:
     return ""
 
 
+# Official release dates. The agencies publish them irregularly, so they are
+# looked up here, never estimated. All pages read 2026-12-31. Add each new year
+# when it is published; once a list runs out the event shows no date.
+#   CPI     https://www.bls.gov/schedule/news_release/cpi.htm
+#   Jobs    https://www.bls.gov/schedule/news_release/empsit.htm
+#   PCE     https://www.bea.gov/news/schedule/full and /next-year
+#   Retail  https://www.census.gov/retail/release_schedule.html
+_RELEASE_DATES = {
+    "CPI Inflation": [
+        "2026-12-10", "2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13", "2027-05-12",
+        "2027-06-10", "2027-07-14", "2027-08-11", "2027-09-14", "2027-10-14", "2027-11-10",
+        "2027-12-10",
+    ],
+    "Jobs Report": [
+        "2026-12-04", "2027-01-08", "2027-02-05", "2027-03-05", "2027-04-02", "2027-05-07",
+        "2027-06-04", "2027-07-02", "2027-08-06", "2027-09-03", "2027-10-08", "2027-11-05",
+        "2027-12-03",
+    ],
+    "PCE Inflation": [
+        "2026-12-23", "2027-01-28", "2027-02-25", "2027-03-31", "2027-04-29", "2027-05-27",
+        "2027-06-25", "2027-07-29", "2027-08-25", "2027-09-30", "2027-10-28", "2027-11-24",
+        "2027-12-22",
+    ],
+    "Retail Sales": [
+        "2026-12-16", "2027-01-15", "2027-02-17", "2027-03-16", "2027-04-16", "2027-05-14",
+        "2027-06-16", "2027-07-16", "2027-08-16", "2027-09-16", "2027-10-15", "2027-11-16",
+        "2027-12-15",
+    ],
+    "FOMC Rate Decision": _FOMC_RATE_DECISION_DATES,
+}
+
+
 def _roll_macro_date_forward(release_date_str: str, event: str) -> str:
     """
-    If a macro event's release_date is in the past, advance it to the next
-    approximate occurrence based on typical release cadence.
+    The next published date for a scheduled event, today included. "" when the
+    published list has run out. Events without a list keep the date they have.
     """
-    import calendar as _cal
-    try:
-        d = date.fromisoformat(release_date_str[:10])
-        if d >= date.today():
-            return release_date_str  # already upcoming
-        ev = event.lower()
-        # Monthly events: advance by ~1 month
-        if any(k in ev for k in ["cpi", "pce", "ppi", "retail", "jobs", "payroll",
-                                   "employment", "nonfarm", "housing", "durable"]):
-            # Advance month by month until future
-            while d < date.today():
-                month = d.month + 1 if d.month < 12 else 1
-                year  = d.year if d.month < 12 else d.year + 1
-                # Keep same day-of-month, clamp to last day
-                max_day = _cal.monthrange(year, month)[1]
-                d = d.replace(year=year, month=month, day=min(d.day, max_day))
-            return str(d)
-        # Quarterly: GDP, consumer confidence
-        if any(k in ev for k in ["gdp", "consumer confidence", "ism", "pmurchasing"]):
-            while d < date.today():
-                month = d.month + 3 if d.month <= 9 else (d.month + 3 - 12)
-                year  = d.year if d.month <= 9 else d.year + 1
-                max_day = _cal.monthrange(year, month)[1]
-                d = d.replace(year=year, month=month, day=min(d.day, max_day))
-            return str(d)
-        # FOMC: look up the real published schedule rather than guessing a cadence
-        if any(k in ev for k in ["fomc", "rate decision", "federal reserve"]):
-            known = next_fomc_meeting_date(date.today())
-            if known:
-                return known
-            # Known schedule exhausted (far enough in the future) — approximate
-            import datetime as _dt
-            while d < date.today():
-                d = d + _dt.timedelta(weeks=7)
-            return str(d)
-    except Exception:
-        pass
-    return release_date_str
+    schedule = _RELEASE_DATES.get(event)
+    if schedule is None:
+        return release_date_str
+    today = date.today().isoformat()
+    return next((d for d in schedule if d >= today), "")
 
 
 def _fetch_fmp_economic_calendar(days_ahead: int = 45) -> list[dict]:
@@ -1180,6 +1206,11 @@ def load_macro_events() -> list[dict]:
             "source":       row.get("source", ""),
             "changed_today": changed_today,
         })
+        # Nothing refreshes the forecast or the earlier reading for these, so
+        # the figures typed into the file would be shown as current. Only the
+        # latest actual comes from FRED.
+        if event_name in _RELEASE_DATES and event_name != "FOMC Rate Decision":
+            rows[-1]["expected"] = rows[-1]["prior"] = "N/A"
 
     # Inject live Fed Funds probability into the daily row
     fed_prob = fetch_fed_funds_probability()
@@ -2887,9 +2918,9 @@ def build_hybrid_newsletter() -> tuple[str, str]:
                         f"<span class='c-am'>{ticker} earnings {urgency}</span>"
                     )
                 else:
-                    catalyst_parts.append(f"{ticker} earnings in {days_str}")
+                    catalyst_parts.append(f"{ticker} earnings in {days_str} (estimated)")
             except Exception:
-                catalyst_parts.append(f"{ticker} earnings in {days_str}")
+                catalyst_parts.append(f"{ticker} earnings in {days_str} (estimated)")
 
         if catalyst_parts:
             parts.append(f"Watch: {'; '.join(catalyst_parts)}.")
