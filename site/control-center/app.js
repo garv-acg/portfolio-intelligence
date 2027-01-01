@@ -332,8 +332,10 @@
           { key: "ticker", label: "Ticker" },
           { key: "daily_pl", label: "Daily P&L", num: true, fmt: v => `<span class="${dirClass(v)}">${fmtMoney(v)}</span>` },
         ])) +
-        card("Rolling Returns", table(d.rolling_returns, [
-          { key: "window", label: "Window" }, { key: "return_pct", label: "Return", num: true, fmt: v => pill(v) },
+        card("Rolling Returns (last 10 days)", table((d.rolling_returns || []).slice(-10).reverse(), [
+          { key: "date", label: "Date" },
+          { key: "rolling_5d_return_pct", label: "5-day", num: true, fmt: v => pill(v) },
+          { key: "rolling_21d_return_pct", label: "21-day", num: true, fmt: v => pill(v) },
         ])) +
         card("Drawdown (tail)", table((d.drawdown || []).slice(-10), [
           { key: "date", label: "Date" }, { key: "drawdown_pct", label: "Drawdown", num: true, fmt: v => pill(v) },

@@ -135,8 +135,6 @@ def catalyst_calendar(tickers, earnings=None, sec_filings=None, days=14):
             rows.append({"Date": d.isoformat(), "Ticker": ticker, "Event Type": "Earnings", "Source": _get(e, "source", "Earnings Calendar"), "Details": f"In {(d-today).days} day(s)"})
     for f in sec_filings or []:
         rows.append({"Date": str(_get(f, "filing_date", _get(f, "accepted_at", today.isoformat())))[:10], "Ticker": str(_get(f, "ticker", "")).upper(), "Event Type": f"SEC {_get(f, 'form_type', '')}", "Source": "SEC EDGAR", "Details": _get(f, "signal_summary", _get(f, "signal_type", ""))})
-    for name in ["CPI", "FOMC", "Jobs Report"]:
-        rows.append({"Date": "Official calendar", "Ticker": "Market", "Event Type": name, "Source": "Official release calendar", "Details": "Add official calendar connector later"})
     return rows
 
 def sec_diff(sec_filings=None):

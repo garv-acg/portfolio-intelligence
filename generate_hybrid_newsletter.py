@@ -1561,9 +1561,9 @@ def build_risk_notes(portfolio_snapshot: list[dict]) -> list[str]:
         ticker = row.get("Ticker", "")
         weight_str = row.get("Weight", "")
         if w > 30:
-            notes.append(f"⚠ HIGH CONCENTRATION: {ticker} is concentrated at {weight_str} of portfolio — consider whether this matches your risk tolerance.")
+            notes.append(f"⚠ HIGH CONCENTRATION: {ticker} is concentrated at {weight_str} of portfolio.")
         elif w > 20:
-            notes.append(f"{ticker} is concentrated at {weight_str} of portfolio — consider whether this matches your risk tolerance.")
+            notes.append(f"{ticker} is concentrated at {weight_str} of portfolio.")
     return notes
 
 
@@ -2119,12 +2119,12 @@ def build_what_to_watch(
         except Exception:
             continue
         if w >= 20 and m < 0:
-            items.append((10, f"<b>{t}</b> is the largest holding ({r['Weight']} weight) and down {r['Monthly']} monthly — monitor for mean reversion or trim signal"))
+            items.append((10, f"<b>{t}</b> is {r['Weight']} of the portfolio and down {r['Monthly']} over the month"))
 
     # 4. Regime shift watch
     if cross_asset_regime and getattr(cross_asset_regime, "confidence", "").lower() in ("low", "low confidence"):
         regime = getattr(cross_asset_regime, "regime", "Risk-Off")
-        items.append((8, f"Regime indicators lean <b>{regime}</b> (low confidence) — watch credit spreads and VIX for confirmation before repositioning"))
+        items.append((8, f"Regime indicators lean <b>{regime}</b> (low confidence) — watch credit spreads and VIX for confirmation"))
 
     items.sort(key=lambda x: x[0])
     return [txt for _, txt in items[:5]]  # cap at 5 items
@@ -2137,6 +2137,11 @@ def _round_or_none(value, digits=2):
         return round(float(value), digits)
     except (TypeError, ValueError):
         return None
+
+
+def _require_prices(holdings, monitor: dict) -> None:
+    if holdings and not any(r.get("latest_price") for r in monitor.get("holdings", [])):
+        raise RuntimeError("No prices for any holding (network down?). Stopping so a blank brief is not sent.")
 
 
 def _write_dashboard_data(
@@ -2306,8 +2311,10 @@ def _write_dashboard_data(
         "vix": vix,
         "holdings": {h["ticker"]: h["price"] for h in holdings},
     }
-    history = [p for p in history if p.get("date") != today_str]
-    history.append(point)
+    # A missing price would record a false drop (a network outage once saved cash alone).
+    if all(h["market_value"] is not None for h in holdings):
+        history = [p for p in history if p.get("date") != today_str]
+        history.append(point)
     history.sort(key=lambda p: p["date"])
     history = history[-DASHBOARD_HISTORY_DAYS:]
     history_path.write_text(json.dumps(history, indent=2), encoding="utf-8")
@@ -2334,6 +2341,7 @@ def build_hybrid_newsletter() -> tuple[str, str]:
     monitor   = build_holdings_change_monitor(
         holdings, earnings_calendar=earnings, sec_filings=sec, benchmark="SPY"
     )
+    _require_prices(holdings, monitor)
 
     # Clear today's alerts and rebuild fresh from current data
     holdings_for_alerts = monitor.get("holdings", [])
@@ -2600,7 +2608,7 @@ def build_hybrid_newsletter() -> tuple[str, str]:
         if regime_conf_low:
             tier = "Informational"
             detail_text = (
-                f"Watch: regime indicators suggest possible shift toward {a.get('message','').split(' to ')[-1] if ' to ' in a.get('message','') else getattr(cross_asset_regime,'regime','Risk-Off')}."
+                f"Watch: regime indicators suggest possible shift toward {a.get('message','').split(' to ')[-1] if ' to ' in a.get('message','') else getattr(cross_asset_regime,'regime','Risk-Off')}.".rstrip(".") + "."
             )
         elif severity == "High" or alert_type in {"SEC Item 5.02", "Regime Shift", "Drawdown"}:
             tier = "Critical"
@@ -2820,7 +2828,8 @@ def build_hybrid_newsletter() -> tuple[str, str]:
             prefix = f"{a['Ticker']}: " if a.get("Ticker") else ""
             alert_notes.append(f"• {prefix}{_alert_short(a, max_len=60)}")
         if alert_notes:
-            parts.append(" &nbsp;|&nbsp; ".join(alert_notes) + ".")
+            notes_text = " &nbsp;|&nbsp; ".join(alert_notes)
+            parts.append(notes_text if notes_text.endswith("…") else notes_text + ".")
 
         # ── 6. Catalysts — urgency-aware phrasing ─────────────────────────────
         upcoming_macro = [
@@ -3404,6 +3413,7 @@ def build_weekly_digest_html() -> tuple[str, float | None]:
     port_ytd     = real_returns.get("ytd")
 
     monitor   = build_holdings_change_monitor(holdings, benchmark="SPY")
+    _require_prices(holdings, monitor)
     spy_weekly = monitor.get("spy_weekly")
     spy_ytd    = monitor.get("spy_ytd")
     holdings_rows = monitor.get("holdings", [])
