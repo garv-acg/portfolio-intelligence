@@ -8,6 +8,7 @@ import os
 import smtplib
 import sys
 from datetime import date
+from email.mime.image import MIMEImage
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -80,14 +81,25 @@ try:
 except Exception:
     pass  # send as-is if premailer unavailable
 
-msg = MIMEMultipart("alternative")
+body = MIMEMultipart("alternative")
+if text:
+    body.attach(MIMEText(text, "plain", "utf-8"))
+body.attach(MIMEText(html, "html", "utf-8"))
+
+# The chart travels inside the message: the dashboard needs a login, so it cannot be linked.
+CHART_PATH = PROJECT_ROOT / "output" / "chart.png"
+if "cid:chart" in html and CHART_PATH.exists():
+    msg = MIMEMultipart("related")
+    msg.attach(body)
+    image = MIMEImage(CHART_PATH.read_bytes(), "png")
+    image.add_header("Content-ID", "<chart>")
+    image.add_header("Content-Disposition", "inline", filename="chart.png")
+    msg.attach(image)
+else:
+    msg = body
 msg["Subject"] = SUBJECT
 msg["From"]    = GMAIL_USER
 msg["To"]      = RECIPIENT
-if text:
-    msg.attach(MIMEText(text, "plain", "utf-8"))
-msg.attach(MIMEText(html, "html", "utf-8"))
-
 print(f"Sending to {RECIPIENT}...")
 try:
     with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:

@@ -69,56 +69,54 @@
     const all = moves().sort((a, b) => a.points - b.points);
     const widest = Math.max(...all.map((h) => Math.abs(h.points))) || 1;
     return `<table class="moves"><caption class="sr">Each holding’s effect on today, its move and its weight</caption>${all.map((h) =>
-      `<tr><th scope="row">${esc(h.ticker)}</th>
+      `<tr><th scope="row"><button type="button" class="ticker" data-stock="${esc(h.ticker)}">${esc(h.ticker)}</button></th>
        <td class="bar" aria-label="${h.points.toFixed(2)} points"><span class="${tone(h.points)}" style="--w:${((Math.abs(h.points) / widest) * 50).toFixed(1)}%"></span></td>
        <td class="${tone(h.daily_pct)}">${pct(h.daily_pct)}</td><td>${num(h.weight_pct) ? h.weight_pct.toFixed(0) + "%" : "n/a"}</td></tr>`).join("")}</table>`;
   }
 
   // ── Chart ───────────────────────────────────────────────────────────────
   const RANGES = { "1M": 30, "3M": 91, "1Y": 366 };
-  let range = "1Y";
+  const NAMES = { "1M": "1 month", "3M": "3 months", "1Y": "1 year" };
+  const chartState = { range: "1Y", nasdaq: false };
 
-  function windowed() {
-    const s = data.comparison || [];
-    if (s.length < 2) return [];
-    const cut = asDate(s[s.length - 1].date) - RANGES[range] * DAY;
-    const first = Math.max(0, s.findIndex((p) => asDate(p.date) >= cut));
-    const base = s[first];
-    const rebase = (v, b) => ((1 + v / 100) / (1 + b / 100) - 1) * 100;
-    return s.slice(first).map((p) => ({ date: p.date, you: rebase(p.portfolio, base.portfolio), spy: rebase(p.spy, base.spy) }));
-  }
-
-  function drawChart() {
-    const box = document.getElementById("chart");
-    const pts = windowed();
+  // series: [{key, label, color, width}]; rows: [{date, <key>: cumulative %}]
+  function lineChart(box, rows, series, state) {
+    const last = rows.length ? asDate(rows[rows.length - 1].date) : null;
+    const first = last ? Math.max(0, rows.findIndex((p) => asDate(p.date) >= last - RANGES[state.range] * DAY)) : 0;
+    const shown = series.filter((l) => l.key !== "qqq" || state.nasdaq);
+    const base = rows[first];
+    const pts = rows.slice(first).map((p) => shown.reduce((out, l) => {
+      out[l.key] = ((1 + p[l.key] / 100) / (1 + base[l.key] / 100) - 1) * 100;
+      return out;
+    }, { date: p.date }));
     if (pts.length < 2) {
-      box.innerHTML = '<p class="muted">The S&amp;P 500 comparison will appear after the next daily run.</p>';
+      box.innerHTML = '<p class="muted">Not enough price history to draw this yet.</p>';
       return;
     }
-    const values = pts.flatMap((p) => [p.you, p.spy]).concat(0);
+    const values = pts.flatMap((p) => shown.map((l) => p[l.key])).concat(0);
     const lo = Math.min(...values), hi = Math.max(...values);
     const y = (v) => 300 - ((v - lo) / (hi - lo || 1)) * 300;
     const path = (key) => pts.map((p, i) => `${i ? "L" : "M"}${((i / (pts.length - 1)) * 1000).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
     const end = pts[pts.length - 1];
-    const summary = `Since ${short(pts[0].date)}, you ${pct(end.you)} and the S&P 500 ${pct(end.spy)}`;
+    const say = (p) => shown.map((l) => `${l.label} ${pct(p[l.key])}`).join(", ");
+    const hasNasdaq = series.some((l) => l.key === "qqq");
 
     box.innerHTML = `
       <div class="legend">
-        <div><b>${pct(end.you)}</b><span><i></i>You</span></div>
-        <div class="bench"><b>${pct(end.spy)}</b><span><i></i>S&amp;P 500</span></div>
+        ${shown.map((l) => `<div><b>${pct(end[l.key])}</b><span><i style="background:${l.color}"></i>${esc(l.label)}</span></div>`).join("")}
         <div class="ranges" role="group" aria-label="Chart range">${Object.keys(RANGES).map((k) =>
-          `<button type="button" data-range="${k}" aria-pressed="${k === range}">${{ "1M": "1 month", "3M": "3 months", "1Y": "1 year" }[k]}</button>`).join("")}</div>
+          `<button type="button" data-range="${k}" aria-pressed="${k === state.range}">${NAMES[k]}</button>`).join("")}</div>
       </div>
-      <div class="plot" tabindex="0" role="img" aria-label="${esc(summary)}. Use arrow keys to read each day.">
+      <div class="plot" tabindex="0" role="img" aria-label="Since ${short(pts[0].date)}: ${esc(say(end))}. Use arrow keys to read each day.">
         <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
           <line class="zero" x1="0" x2="1000" y1="${y(0)}" y2="${y(0)}"/>
           <line class="cursor" x1="0" x2="0" y1="0" y2="300" visibility="hidden"/>
-          <path d="${path("spy")}" stroke="var(--spy)" stroke-width="2"/>
-          <path d="${path("you")}" stroke="var(--you)" stroke-width="2.5"/>
+          ${shown.slice().reverse().map((l) => `<path d="${path(l.key)}" stroke="${l.color}" stroke-width="${l.width}"/>`).join("")}
         </svg>
       </div>
       <div class="axis"><span>${short(pts[0].date)}, ${asDate(pts[0].date).getFullYear()}</span><span>${short(end.date)}</span></div>
-      <p class="readout" aria-live="polite"></p>`;
+      <p class="readout" aria-live="polite"></p>
+      ${hasNasdaq ? `<button type="button" data-nasdaq aria-pressed="${state.nasdaq}">Compare with Nasdaq-100 (QQQ)</button>` : ""}`;
 
     const plot = box.querySelector(".plot"), cursor = box.querySelector(".cursor"), readout = box.querySelector(".readout");
     let at = pts.length - 1;
@@ -126,7 +124,7 @@
       at = Math.max(0, Math.min(pts.length - 1, i));
       const x = (at / (pts.length - 1)) * 1000;
       cursor.setAttribute("x1", x); cursor.setAttribute("x2", x); cursor.setAttribute("visibility", "visible");
-      readout.textContent = `${short(pts[at].date)}: you ${pct(pts[at].you)}, S&P 500 ${pct(pts[at].spy)}`;
+      readout.textContent = `${short(pts[at].date)}: ${say(pts[at])}`;
     };
     plot.addEventListener("pointermove", (e) => {
       const r = plot.getBoundingClientRect();
@@ -138,11 +136,62 @@
       e.preventDefault();
       point(at + (e.key === "ArrowLeft" ? -1 : 1));
     });
+    const redraw = (selector) => { lineChart(box, rows, series, state); box.querySelector(selector).focus(); };
     box.querySelectorAll("[data-range]").forEach((b) => b.addEventListener("click", () => {
-      range = b.dataset.range;
-      drawChart();
-      box.querySelector(`[data-range="${range}"]`).focus();
+      state.range = b.dataset.range;
+      redraw(`[data-range="${state.range}"]`);
     }));
+    box.querySelector("[data-nasdaq]")?.addEventListener("click", () => {
+      state.nasdaq = !state.nasdaq;
+      redraw("[data-nasdaq]");
+    });
+  }
+
+  const SPY_LINE = { key: "spy", label: "S&P 500", color: "var(--spy)", width: 2 };
+
+  function drawChart() {
+    const rows = data.comparison || [];
+    const lines = [{ key: "portfolio", label: "You", color: "var(--you)", width: 2.5 }, SPY_LINE];
+    if (rows.length && num(rows[0].qqq)) lines.push({ key: "qqq", label: "Nasdaq-100", color: "var(--qqq)", width: 2 });
+    lineChart(document.getElementById("chart"), rows, lines, chartState);
+  }
+
+  // ── One stock ───────────────────────────────────────────────────────────
+  function openStock(ticker, opener) {
+    const h = data.holdings.find((x) => x.ticker === ticker);
+    const closes = data.prices?.[ticker] || [];
+    let basePrice, baseSpy;
+    const rows = (data.comparison || []).flatMap((p, i) => {
+      if (!num(closes[i])) return [];
+      basePrice ??= closes[i];
+      baseSpy ??= p.spy;
+      return [{ date: p.date, stock: (closes[i] / basePrice - 1) * 100, spy: ((1 + p.spy / 100) / (1 + baseSpy / 100) - 1) * 100 }];
+    });
+    const next = (data.catalysts || []).find((c) => c.Ticker === ticker);
+    const filings = (data.sec_filings || []).filter((f) => f.Ticker === ticker).slice(0, 5)
+      .map((f) => `<li>${link(f.url, `${f.Form}, ${f.Type}`)} <span class="muted">${short(f.Date)}</span></li>`);
+    const stories = (data.news || []).filter((n) => n.Ticker === ticker).slice(0, 5);
+    const price = (v) => (num(v) ? "$" + v.toFixed(2) : "n/a");
+    const facts = [
+      ["Price", price(h.price)], ["Share of portfolio", num(h.weight_pct) ? h.weight_pct.toFixed(0) + "%" : "n/a"],
+      ["Your average cost", showValue ? price(h.cost_basis) : "$•••"], ["Your gain", `<span class="${tone(h.pnl_pct)}">${pct(h.pnl_pct, 1)}</span>`],
+      ["From 52-week high", pct(h.dist_52w_high_pct, 1)], ["Next earnings", next ? short(next.Date) : "not scheduled"],
+    ];
+
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-labelledby", "stock-name");
+    dialog.innerHTML = `
+      <div class="top"><h2 id="stock-name">${esc(ticker)} <small class="muted">${esc(h.sector)}</small></h2><button type="button" data-close>Close</button></div>
+      <div class="chart"></div>
+      <dl class="facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
+      <h3>News</h3>${stories.length ? news(stories) : '<p class="muted">No recent stories.</p>'}
+      <h3>SEC filings</h3>${filings.length ? list(filings) : '<p class="muted">No recent filings.</p>'}`;
+    document.body.appendChild(dialog);
+    dialog.querySelector("[data-close]").onclick = () => dialog.close();
+    dialog.onclick = (e) => { if (e.target === dialog) dialog.close(); };
+    dialog.onclose = () => { dialog.remove(); opener.focus(); };
+    dialog.showModal();
+    lineChart(dialog.querySelector(".chart"), rows, [{ key: "stock", label: ticker, color: "var(--you)", width: 2.5 }, SPY_LINE], { range: "1Y" });
   }
 
   // ── Sections ────────────────────────────────────────────────────────────
@@ -204,6 +253,19 @@
     "Analyst price targets": () =>
       table(["Company", "Now", "Target", "Range"], (data.price_targets || []).map((t) => [esc(t.Ticker), esc(t.Current), esc(t.Target), esc(t.Range)])) +
       list((data.analyst_ratings || []).slice(0, 6).map((r) => `<li><strong>${esc(r.Ticker)}</strong> ${esc(r.Firm)}: ${esc(r.Rating)}, ${esc(r.Action)}</li>`)),
+    "How your stocks move together": () => {
+      const c = data.correlation || {};
+      if (!c.matrix?.length) return '<p class="muted">Not enough price history.</p>';
+      return '<p class="muted">Daily returns over the last 60 trading days. 1.00 means two stocks moved in step; 0 means no link.</p>' +
+        table([""].concat(c.tickers.map(esc)), c.tickers.map((t, i) => [esc(t)].concat(c.matrix[i].map((v, j) => (i === j ? "" : v.toFixed(2))))));
+    },
+    "Sector rotation": () => table(["Sector", "Week", "Month"], (data.sector_rotation || []).map((s) =>
+      [`${esc(s.Sector)}<small>${esc(s.ETF)}</small>`, esc(s.Weekly), esc(s.Monthly)])),
+    "Short interest": () => table(["Company", "Of float", "Days to cover"], (data.short_interest || []).map((s) =>
+      [esc(s.Ticker), esc(s["% Float Short"]), esc(s["Days to Cover"])])),
+    "Insider buys": () => (data.insider_buys || []).length
+      ? table(["Company", "Who", "Date", "Value"], data.insider_buys.map((i) => [esc(i.Ticker), `${esc(i.Insider)}<small>${esc(i.Role)}</small>`, esc(i.Date), esc(i.Value)]))
+      : '<p class="muted">No insider purchases reported for your holdings in the last 90 days.</p>',
     "World news": () => news((data.global_news || []).slice(0, 8)),
   };
 
@@ -212,11 +274,13 @@
     const p = periods();
     const when = new Date(data.generated_at);
     const age = Math.floor((Date.now() - when) / DAY);
+    // Weekend and holiday runs report the last trading day, not the day they ran.
+    const closed = data.comparison?.length ? asDate(data.comparison[data.comparison.length - 1].date) : when;
     const dark = document.documentElement.dataset.theme === "dark";
 
     app.innerHTML = `
       <div class="top">
-        <span>Close of ${when.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</span>
+        <span>Close of ${closed.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</span>
         <nav>
           <a href="control-center/">Control Center</a>
           <button type="button" id="value" aria-pressed="${showValue}">${showValue ? "Hide value" : "Show value"}</button>
@@ -229,7 +293,7 @@
       <section class="chart" id="chart" aria-label="Your return against the S&P 500"></section>
       <dl class="periods">${[["week", "This week"], ["month", "This month"], ["ytd", "This year"]].map(([k, label]) =>
         `<div><dt>${label}</dt><dd class="${tone(p[k].you)}">${pct(p[k].you)}</dd><dd class="vs">S&amp;P ${pct(p[k].spy)}</dd></div>`).join("")}</dl>
-      <h2>What moved you today</h2>${moveTable()}
+      <h2>What moved you today</h2><p class="hint">Tap a stock for its chart, news and filings.</p>${moveTable()}
       <h2>Worth a look</h2>${attention()}
       <h2>Coming up</h2>${upcoming()}
       <h2>News on what you own</h2>${news((data.news || []).slice(0, 6))}
@@ -238,6 +302,7 @@
       <footer>Factual monitoring only. No investment advice.</footer>`;
 
     drawChart();
+    app.querySelectorAll("[data-stock]").forEach((b) => (b.onclick = () => openStock(b.dataset.stock, b)));
     document.getElementById("value").onclick = () => { showValue = !showValue; render(); document.getElementById("value").focus(); };
     document.getElementById("theme").onclick = () => {
       setTheme(dark ? "light" : "dark");

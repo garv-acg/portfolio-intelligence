@@ -32,3 +32,6 @@ node_modules/
 # essential for two trivial deps (@neon/config, @neon/env); regenerate
 # with `npm install` if needed.
 package-lock.json
+
+# Rebuilt by every daily run
+output/chart.png

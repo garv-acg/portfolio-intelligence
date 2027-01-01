@@ -78,12 +78,19 @@ def _download_chart(ticker: str, lookback_days: int = 400) -> pd.DataFrame:
             if not timestamps:
                 continue
 
+            # Yahoo can leave the latest close empty for a while; without this,
+            # yesterday's moves are reported as today's.
+            closes = list(quote.get("close", []))
+            live = payload.get("meta", {}).get("regularMarketPrice")
+            if closes and closes[-1] is None and live:
+                closes[-1] = live
+
             df = pd.DataFrame({
                 "date":   pd.to_datetime(timestamps, unit="s", utc=True).normalize(),
                 "open":   quote.get("open",   []),
                 "high":   quote.get("high",   []),
                 "low":    quote.get("low",    []),
-                "close":  quote.get("close",  []),
+                "close":  closes,
                 "volume": quote.get("volume", []),
             })
 

@@ -1,13 +1,13 @@
 /* One column: what happened, why, and what to watch. */
 :root {
   --bg: #fff; --ink: #14171c; --soft: #3d434e; --muted: #5b626e; --rule: #e4e6ea;
-  --up: #0a6b47; --down: #b3261e; --you: #14171c; --spy: #3a66c4;
+  --up: #0a6b47; --down: #b3261e; --you: #14171c; --spy: #3a66c4; --qqq: #a4630a;
   --serif: Charter, "Iowan Old Style", "Source Serif 4", Georgia, serif;
   --sans: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
 }
 :root[data-theme="dark"] {
   --bg: #15171b; --ink: #eef0f3; --soft: #c6cad1; --muted: #9aa1ac; --rule: #2d313a;
-  --up: #55c596; --down: #f08a80; --you: #eef0f3; --spy: #7fa2f0;
+  --up: #55c596; --down: #f08a80; --you: #eef0f3; --spy: #7fa2f0; --qqq: #e0a44a;
 }
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 17px/1.55 var(--serif); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
@@ -36,8 +36,8 @@ h2 { font-size: 22px; margin: 56px 0 14px; }
 .legend b { display: block; font-size: 28px; line-height: 1.2; }
 .legend span { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
 .legend i { width: 18px; height: 3px; background: var(--you); }
-.legend .bench i { background: var(--spy); }
-.ranges { margin-left: auto; display: flex; gap: 6px; }
+.ranges { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.ranges button { white-space: nowrap; }
 .plot { position: relative; margin-top: 16px; height: 240px; touch-action: pan-y; }
 .plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .plot path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
@@ -63,8 +63,8 @@ td { padding: 9px 0 9px 12px; text-align: right; white-space: nowrap; }
 .bar .down { right: calc(50% - 6px); } .bar .up { left: calc(50% + 6px); }
 .scroll { overflow-x: auto; }
 .data th, .data td { border-bottom: 1px solid var(--rule); padding-block: 10px; }
-.data thead th { font-weight: 500; font-size: 13px; color: var(--muted); text-align: right; }
-.data thead th:first-child { text-align: left; }
+.data thead th { padding-left: 12px; font-weight: 500; font-size: 13px; color: var(--muted); text-align: right; }
+.data thead th:first-child { text-align: left; padding-left: 0; }
 .data small { display: block; color: var(--muted); }
 
 .list li { padding: 10px 0; border-bottom: 1px solid var(--rule); }
@@ -77,6 +77,18 @@ details:first-of-type { border-top: 1px solid var(--rule); }
 summary { cursor: pointer; padding: 14px 0; font: 600 16px var(--sans); }
 details > div { padding-bottom: 20px; }
 h3 { font: 600 15px var(--sans); margin: 16px 0 4px; }
+.ticker { font: 700 15px var(--sans); border: 0; padding: 0; min-height: 32px; text-decoration: underline; text-underline-offset: 3px; }
+.hint { font: 14px var(--sans); color: var(--muted); margin: -8px 0 8px; }
+.readout + button { margin-top: 4px; }
+dialog { width: min(640px, 100% - 24px); max-height: 90vh; margin: auto; padding: 20px; background: var(--bg); color: var(--ink); border: 1px solid var(--rule); border-radius: 10px; overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(0 0 0 / .55); }
+dialog h2 { margin: 0; font-family: var(--serif); color: var(--ink); }
+dialog h2 small { font: 14px var(--sans); }
+dialog .chart { margin-top: 20px; }
+dialog h3 { margin-top: 24px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; margin-top: 20px; font-family: var(--sans); }
+.facts dt { font-size: 13px; color: var(--muted); }
+.facts dd { font-size: 20px; font-weight: 600; }
 footer { margin-top: 56px; font: 14px var(--sans); color: var(--muted); }
 .loading { padding-top: 60px; color: var(--muted); }
 

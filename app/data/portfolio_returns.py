@@ -260,6 +260,9 @@ def daily_comparison(today: Optional[date] = None, days: int = 365, benchmark: s
               for t in txns["ticker"].str.upper().unique()}
     if len(dates) < 2:
         return []
+    # Second yardstick; the chart simply omits it if Yahoo has a gap.
+    nasdaq = _fetch_prices_range("QQQ", start, today)
+    has_nasdaq = all(d in nasdaq.index for d in dates)
 
     out = [{"date": dates[0].isoformat(), "portfolio": 0.0, "spy": 0.0}]
     growth = 1.0
@@ -276,4 +279,19 @@ def daily_comparison(today: Optional[date] = None, days: int = 365, benchmark: s
             "portfolio": round((growth - 1) * 100, 2),
             "spy": round((float(bench[day]) / float(bench[dates[0]]) - 1) * 100, 2),
         })
+    if has_nasdaq:
+        for point, day in zip(out, dates):
+            point["qqq"] = round((float(nasdaq[day]) / float(nasdaq[dates[0]]) - 1) * 100, 2)
+    return out
+
+
+def closes_on(tickers: list[str], dates: list[str]) -> dict[str, list[Optional[float]]]:
+    """Dividend-adjusted closes for each ticker, aligned to ISO date strings."""
+    if not dates:
+        return {}
+    days = [date.fromisoformat(d) for d in dates]
+    out = {}
+    for ticker in tickers:
+        series = _fetch_prices_range(ticker, days[0], days[-1])
+        out[ticker] = [round(float(series[d]), 2) if d in series.index else None for d in days]
     return out

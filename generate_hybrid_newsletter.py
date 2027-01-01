@@ -28,8 +28,9 @@ import pandas as pd
 from app.data.earnings import get_upcoming_earnings, get_earnings_preview
 from app.data.sec_filings import get_sec_filings
 from app.data.alert_engine import latest_alerts, build_alerts, save_alerts
+from app import brief_email
 from app.data.holdings_monitor import build_holdings_change_monitor
-from app.data.portfolio_returns import compute_portfolio_returns, daily_comparison
+from app.data.portfolio_returns import compute_portfolio_returns, daily_comparison, closes_on
 from app.data.regime_engine import infer_cross_asset_regime
 from app.data.market_workbench import macro_dashboard
 from app.data.morning_brief_engine import build_morning_brief
@@ -552,7 +553,7 @@ def fetch_insider_transactions(tickers: list[str], days_back: int = 90) -> list[
                 txns = r.json()['quoteSummary']['result'][0]['insiderTransactions'].get('transactions', [])
                 for tx in txns:
                     text = str(tx.get('transactionDescription', '')).lower()
-                    if 'sale' in text or 'sell' in text or 'option' in text:
+                    if 'purchase' not in text:
                         continue
                     ts = (tx.get('startDate') or {}).get('raw')
                     if not ts:
@@ -2144,6 +2145,9 @@ def _require_prices(holdings, monitor: dict) -> None:
         raise RuntimeError("No prices for any holding (network down?). Stopping so a blank brief is not sent.")
 
 
+_DASHBOARD_CACHE: dict = {}  # the last run's dashboard data, which the email is built from
+
+
 def _write_dashboard_data(
     *,
     generated_at_iso: str,
@@ -2174,6 +2178,7 @@ def _write_dashboard_data(
     risk_notes: list[str],
     market_themes: list[str],
     macro_events: list[dict],
+    extras: dict | None = None,
 ) -> None:
     """Writes site/data/latest.json (today's snapshot) and appends a point to
     site/data/history.json (for sparklines/trend charts on the dashboard site).
@@ -2297,7 +2302,15 @@ def _write_dashboard_data(
         print(f"[dashboard] S&P comparison unavailable: {exc}")
         dashboard["comparison"] = []
 
+    dashboard.update(extras or {})
+    try:
+        dashboard["prices"] = closes_on([h["ticker"] for h in holdings], [p["date"] for p in dashboard.get("comparison") or []])
+    except Exception as exc:
+        print(f"[dashboard] Per-stock history unavailable: {exc}")
+        dashboard["prices"] = {}
     (SITE_DATA_DIR / "latest.json").write_text(json.dumps(dashboard, indent=2), encoding="utf-8")
+    _DASHBOARD_CACHE.clear()
+    _DASHBOARD_CACHE.update(dashboard)
 
     # Append today's point to the rolling history file (used for trend lines).
     history_path = SITE_DATA_DIR / "history.json"
@@ -3387,9 +3400,29 @@ def build_hybrid_newsletter() -> tuple[str, str]:
             risk_notes=build_risk_notes(portfolio_snapshot),
             market_themes=build_market_themes(market_news_rows),
             macro_events=macro_events,
+            extras={
+                "earnings_preview": earnings_preview_rows,
+                "sector_rotation": sector_rotation,
+                "short_interest": short_interest,
+                "insider_buys": insider_txns,
+                "correlation": {"tickers": corr_tickers, "matrix": [[round(v, 2) for v in row] for row in corr_matrix]},
+            },
         )
     except Exception as exc:
         print(f"[dashboard export] failed, continuing without it: {exc}")
+
+    # The email mirrors the dashboard. The older layout above is sent only if this fails.
+    chart_path = OUTPUT_DIR / "chart.png"
+    chart_path.unlink(missing_ok=True)
+    try:
+        if not _DASHBOARD_CACHE:
+            raise RuntimeError("no dashboard data this run")
+        html_body, text_body, chart = brief_email.render(_DASHBOARD_CACHE, prefs)
+        if chart:
+            OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+            chart_path.write_bytes(chart)
+    except Exception as exc:
+        print(f"[email] New layout failed, using the previous one: {exc}")
 
     return html_body, text_body, port_daily, port_weekly
 
@@ -3459,14 +3492,8 @@ def build_weekly_digest_html() -> tuple[str, float | None]:
         return ""
 
     # ── Holding week moves ────────────────────────────────────────────────────
-    holding_week_rows = [
-        {
-            "Ticker":  r.get("ticker",""),
-            "Weekly":  pct(r.get("weekly_move_pct")),
-            "YTD":     pct(r.get("ytd_move_pct")),
-        }
-        for r in holdings_rows
-    ]
+    pnl_map = _position_pnl(holdings, holdings_rows)
+    holding_week_rows = sorted(holdings_rows, key=lambda r: r.get("portfolio_weight_pct") or 0, reverse=True)
 
     # ── HTML ──────────────────────────────────────────────────────────────────
     def _sign_css(v):
@@ -3477,6 +3504,14 @@ def build_weekly_digest_html() -> tuple[str, float | None]:
         if v is None: return "—"
         return f"{'+' if v >= 0 else ''}{v:.2f}%"
 
+    try:
+        comparison = daily_comparison()
+        if comparison:
+            spy_weekly = brief_email._spy_over(comparison, 7)
+            spy_ytd = brief_email._spy_over(comparison, "ytd")
+    except Exception as exc:
+        print(f"[weekly] S&P comparison unavailable, using price-only figures: {exc}")
+
     # Performance header table
     perf_html = _perf_summary_html(
         None, port_weekly, None, port_ytd,
@@ -3484,7 +3519,32 @@ def build_weekly_digest_html() -> tuple[str, float | None]:
     )
 
     # Holdings week moves table
-    holdings_html = table_html(holding_week_rows, ["Ticker", "Weekly", "YTD"])
+    # Five columns so it fits a phone; weight and distance from the high sit under the ticker.
+    cell = "padding:8px 2px;font-size:12px;border-bottom:1px solid #f1f5f9;text-align:right;white-space:nowrap;"
+
+    def _row(r):
+        gain = pnl_map.get(str(r.get("ticker", "")).upper(), {}).get("unreal_pct")
+        note = []
+        if r.get("portfolio_weight_pct") is not None:
+            note.append(f"{r['portfolio_weight_pct']:.0f}% of portfolio")
+        if r.get("distance_from_52w_high_pct") is not None:
+            note.append(f"{abs(r['distance_from_52w_high_pct']):.0f}% off high")
+        moves = [r.get("weekly_move_pct"), r.get("monthly_move_pct"), r.get("ytd_move_pct"), gain]
+        return (
+            f"<tr><td style='{cell}text-align:left;'><strong>{esc(r.get('ticker', ''))}</strong>"
+            f"<div style='font-size:10px;color:#64748b;'>{'<br>'.join(note)}</div></td>"
+            + "".join(f"<td style='{cell}'>{_fmt_pct(v)}</td>" for v in moves)
+            + "</tr>"
+        )
+
+    holdings_html = (
+        "<table width='100%' cellpadding='0' cellspacing='0' style='border-collapse:collapse;'><tr>"
+        + "".join(
+            f"<th style='{cell}color:#64748b;{'text-align:left;' if c == 'Stock' else ''}'>{c}</th>"
+            for c in ["Stock", "Week", "Month", "Year", "Gain"]
+        )
+        + "</tr>" + "".join(_row(r) for r in holding_week_rows) + "</table>"
+    )
 
     # Day-by-day news section
     day_sections = ""
@@ -3570,7 +3630,7 @@ def build_weekly_digest_html() -> tuple[str, float | None]:
 
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:10px 0;max-width:640px;">
 <tr><td bgcolor="#ffffff" style="background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;padding:18px 20px;" class="card">
-  <h2>Holdings This Week</h2>
+  <h2>Your Holdings</h2>
   {holdings_html}
 </td></tr></table>
 
