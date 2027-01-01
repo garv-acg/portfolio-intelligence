@@ -22,6 +22,7 @@ from pathlib import Path
 import json
 import html
 import os
+import re
 import pandas as pd
 
 from app.data.earnings import get_upcoming_earnings, get_earnings_preview
@@ -3262,7 +3263,8 @@ def build_hybrid_newsletter() -> tuple[str, str]:
     ]
 
     # Executive summary
-    text_lines += [executive_summary, ""]
+    # The summary carries <span> colouring for HTML; drop only those tags here.
+    text_lines += [re.sub(r"</?span\b[^>]*>", "", executive_summary), ""]
 
     # Headline
     text_lines += [
