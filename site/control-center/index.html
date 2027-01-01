@@ -4,39 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Control Center</title>
-<meta name="description" content="Portfolio monitoring, construction, backtesting and paper-trading control center.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2220%22 fill=%22%232a78d6%22/><path d=%22M20 65 L40 45 L55 58 L80 30%22 stroke=%22white%22 stroke-width=%228%22 fill=%22none%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22/></svg>">
-<link rel="stylesheet" href="styles.css?v=2026-11-14-01">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><rect width=%2232%22 height=%2232%22 rx=%226%22 fill=%22%2314171c%22/><path d=%22M7 21l6-7 5 4 7-9%22 fill=%22none%22 stroke=%22white%22 stroke-width=%223%22/></svg>">
+<link rel="stylesheet" href="../styles.css?v=3">
+<link rel="stylesheet" href="styles.css?v=4">
 <script>
-  // Single place to point this at the deployed backend. localhost during
-  // dev (python -m uvicorn server.main:app --port 8000), the Render URL
-  // once deployed (see CONTROL_CENTER.md for the current value).
+  // The API: local while developing, Render once deployed.
   window.API_BASE = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
     ? "http://localhost:8000"
     : "https://portfolio-control-center-api-te8l.onrender.com";
 </script>
 </head>
 <body>
-<button class="menu-toggle" id="menu-toggle" type="button" aria-expanded="false" aria-controls="sidebar" aria-label="Open navigation">
-  <span></span><span></span><span></span>
-</button>
-<div class="shell">
-  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
-  <nav class="sidebar" id="sidebar">
-    <div class="brand">
-      <div class="mark">Control Center</div>
-      <div class="tag">Portfolio &amp; strategy workbench</div>
-    </div>
-    <div id="nav"></div>
-    <div class="bottom">
-      <button class="theme-toggle" id="theme-toggle" type="button">Theme</button>
-      <a class="small muted" href="../">← Daily Brief dashboard</a>
-    </div>
+<header class="nav-bar">
+  <strong>Control Center</strong>
+  <nav aria-label="Pages">
+    <a href="#holdings">Holdings</a>
+    <a href="#research">Research</a>
+    <a href="#strategy">Strategy</a>
+    <a href="#run">Daily run</a>
   </nav>
-  <main class="main" id="main">
-    <div class="loading">Loading…</div>
-  </main>
-</div>
-<script src="app.js?v=2026-12-31-01"></script>
+  <a class="back" href="../">Dashboard</a>
+  <button type="button" id="theme">Dark</button>
+</header>
+<main id="main" tabindex="-1"><p class="loading">Loading…</p></main>
+<script src="../chart.js?v=1"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

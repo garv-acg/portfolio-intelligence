@@ -1,624 +1,540 @@
+// Four pages: Holdings, Research, Strategy, Daily run.
+// Anything the daily run already worked out comes from ../data/latest.json (instant);
+// edits, factor scores and strategy tools go to the API.
 (function () {
   "use strict";
 
-  const API = window.API_BASE;
+  const { esc, num, pct, tone, asDate, short, link, lineChart, SPY_LINE } = window.PI;
+  const main = document.getElementById("main");
+  const $ = (sel, root = main) => root.querySelector(sel);
+  const $$ = (sel, root = main) => [...root.querySelectorAll(sel)];
 
-  // ── fetch helpers ────────────────────────────────────────────────────────
-  async function apiGet(path) {
-    const r = await fetch(API + path, { cache: "no-store" });
-    if (!r.ok) throw new Error((await safeText(r)) || (r.status + " " + r.statusText));
-    return r.json();
+  const money = (v) => (num(v) ? (v < 0 ? "−$" : "$") + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "n/a");
+  const qty = (v) => (num(v) ? v.toLocaleString("en-US", { maximumFractionDigits: 3 }) : "n/a");
+  const colored = (v, d) => `<span class="${tone(v)}">${pct(v, d)}</span>`;
+  const plain = (v, d = 1) => (num(v) ? v.toFixed(d) + "%" : "n/a");
+  const empty = (text) => `<p class="muted">${text}</p>`;
+
+  function table(head, rows, cls = "") {
+    if (!rows.length) return empty("Nothing to show.");
+    return `<div class="scroll"><table class="data ${cls}"><thead><tr>${head.map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead>
+      <tbody>${rows.map((r) => `<tr><th scope="row">${r[0]}</th>${r.slice(1).map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   }
-  async function apiSend(method, path, body) {
-    const r = await fetch(API + path, {
-      method, headers: { "Content-Type": "application/json" },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+
+  // The API password is typed once and kept in this browser, never in the published files.
+  let password = "";
+  try { password = localStorage.getItem("cc-password") || ""; } catch (e) { /* private window */ }
+  let asking = null;
+
+  function askPassword(wrong) {
+    asking ??= new Promise((resolve, reject) => {
+      const dialog = document.createElement("dialog");
+      dialog.setAttribute("aria-labelledby", "pw-title");
+      dialog.innerHTML = `
+        <h2 id="pw-title">Enter the Control Center password</h2>
+        <p class="muted">${wrong ? "That password didn’t work." : "This protects your holdings and trades. This browser will remember it."}</p>
+        <form method="dialog"><label class="wide">Password<input type="password" autocomplete="current-password" required></label>
+        <div class="actions wide"><button class="primary" value="ok">Unlock</button><button value="cancel" formnovalidate>Cancel</button></div></form>`;
+      document.body.appendChild(dialog);
+      dialog.onclose = () => {
+        const typed = dialog.querySelector("input").value.trim();
+        const ok = dialog.returnValue === "ok" && typed;
+        dialog.remove();
+        asking = null;
+        if (!ok) return reject(new Error("The password is needed to load this. Reload the page to enter it."));
+        password = typed;
+        try { localStorage.setItem("cc-password", typed); } catch (e) { /* private window */ }
+        resolve();
+      };
+      dialog.showModal();
     });
-    if (!r.ok) throw new Error((await safeText(r)) || (r.status + " " + r.statusText));
-    return r.json();
-  }
-  async function safeText(r) {
-    try { const j = await r.json(); return j.detail || JSON.stringify(j); } catch (e) { return ""; }
+    return asking;
   }
 
-  // ── formatting ───────────────────────────────────────────────────────────
-  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
-  function fmtMoney(v, d = 2) { if (v == null || isNaN(v)) return "—"; const n = Number(v); return (n < 0 ? "-$" : "$") + Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d }); }
-  function fmtPct(v, d = 2) { if (v == null || isNaN(v)) return "—"; const n = Number(v); return (n > 0 ? "+" : "") + n.toFixed(d) + "%"; }
-  function fmtNum(v, d = 2) { if (v == null || isNaN(v)) return "—"; return Number(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: d }); }
-  function dirClass(v) { if (v == null || isNaN(v)) return "flat"; return Number(v) > 0 ? "up" : Number(v) < 0 ? "down" : "flat"; }
-  function arrow(v) { if (v == null || isNaN(v)) return ""; return Number(v) > 0 ? "▲" : Number(v) < 0 ? "▼" : ""; }
-  function pill(v, d = 2) { return `<span class="pill ${dirClass(v)}">${arrow(v)} ${fmtPct(v, d)}</span>`; }
-  function badge(label) { return `<span class="badge ${esc(label)}">${esc(label)}</span>`; }
-
-  function statCard(label, value, sub, cls) {
-    return `<div class="card stat"><div class="label">${esc(label)}</div><div class="value ${cls||""}">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
-  }
-
-  function table(rows, columns) {
-    // columns: [{key, label, num, fmt}]
-    if (!rows || !rows.length) return '<p class="empty">No data.</p>';
-    const thead = columns.map(c => `<th scope="col" class="${c.num ? "num" : ""}">${esc(c.label)}</th>`).join("");
-    const body = rows.map(r => "<tr>" + columns.map(c => {
-      const raw = r[c.key];
-      const val = c.fmt ? c.fmt(raw, r) : esc(raw == null ? "—" : raw);
-      return `<td class="${c.num ? "num tnum" : ""}">${val}</td>`;
-    }).join("") + "</tr>").join("");
-    return `<div class="table-wrap"><table><thead><tr>${thead}</tr></thead><tbody>${body}</tbody></table></div>`;
-  }
-
-  function barList(rows, nameKey, valueKey, fmt) {
-    if (!rows || !rows.length) return '<p class="empty">No data.</p>';
-    const max = Math.max(...rows.map(r => Math.abs(r[valueKey]) || 0), 1);
-    return rows.map(r => {
-      const v = r[valueKey] || 0;
-      const w = Math.min(100, Math.abs(v) / max * 100);
-      return `<div class="bar-row"><div class="name">${esc(r[nameKey])}</div><div class="bar-track"><div class="bar-fill" style="width:${w.toFixed(1)}%"></div></div><div class="amount">${fmt ? fmt(v) : v}</div></div>`;
-    }).join("");
-  }
-
-  function errorBox(err) {
-    return `<div class="error-box">${esc(err.message || String(err))}</div>`;
-  }
-
-  function card(title, innerHtml, extraHeader) {
-    return `<div class="card"><h2>${esc(title)}${extraHeader || ""}</h2>${innerHtml}</div>`;
-  }
-
-  // ── Theme ────────────────────────────────────────────────────────────────
-  (function initTheme() {
-    let stored = null;
-    try { stored = localStorage.getItem("cc-theme"); } catch (e) {}
-    if (stored === "light" || stored === "dark") document.documentElement.setAttribute("data-theme", stored);
-    document.getElementById("theme-toggle").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-      const next = cur === "dark" ? "light" : "dark";
-      document.documentElement.setAttribute("data-theme", next);
-      try { localStorage.setItem("cc-theme", next); } catch (e) {}
-    });
-  })();
-
-  // ── Mobile nav (hamburger drawer) ──────────────────────────────────────────
-  (function initMobileNav() {
-    const sidebar = document.getElementById("sidebar");
-    const backdrop = document.getElementById("sidebar-backdrop");
-    const toggle = document.getElementById("menu-toggle");
-    function setOpen(open) {
-      sidebar.classList.toggle("open", open);
-      backdrop.classList.toggle("open", open);
-      toggle.setAttribute("aria-expanded", String(open));
-    }
-    toggle.addEventListener("click", () => setOpen(!sidebar.classList.contains("open")));
-    backdrop.addEventListener("click", () => setOpen(false));
-    sidebar.addEventListener("click", (e) => { if (e.target.closest(".nav-item")) setOpen(false); });
-    window.addEventListener("hashchange", () => setOpen(false));
-  })();
-
-  // ── Pages ────────────────────────────────────────────────────────────────
-  const PAGES = [
-    { id: "overview", label: "Overview", group: "Workspace" },
-    { id: "portfolio", label: "Portfolio", group: "Workspace" },
-    { id: "alerts", label: "Alerts", group: "Workspace" },
-    { id: "newsletter", label: "Newsletter", group: "Workspace" },
-    { id: "monitor", label: "Monitor", group: "Market" },
-    { id: "market", label: "Market Workbench", group: "Market" },
-    { id: "analytics", label: "Analytics", group: "Market" },
-    { id: "factors", label: "Factors", group: "Market" },
-    { id: "construction", label: "Construction", group: "Strategy" },
-    { id: "backtesting", label: "Backtesting", group: "Strategy" },
-    { id: "execution", label: "Execution", group: "Strategy" },
-  ];
-
-  function renderNav(activeId) {
-    const groups = [...new Set(PAGES.map(p => p.group))];
-    document.getElementById("nav").innerHTML = groups.map(g => {
-      const items = PAGES.filter(p => p.group === g).map(p =>
-        `<button class="nav-item ${p.id === activeId ? "active" : ""}" data-page="${p.id}"${p.id === activeId ? ' aria-current="page"' : ""}><span class="dot"></span>${esc(p.label)}</button>`
-      ).join("");
-      return `<div class="nav-group-label">${esc(g)}</div>${items}`;
-    }).join("");
-    document.querySelectorAll(".nav-item").forEach(btn => {
-      btn.addEventListener("click", () => { location.hash = "#" + btn.dataset.page; });
-    });
-  }
-
-  async function withLoading(container, fn) {
-    container.innerHTML = '<div class="loading">Loading…</div>';
+  async function api(path, method = "GET", body) {
+    const sent = password;
+    const headers = {};
+    if (body) headers["Content-Type"] = "application/json";
+    if (sent) headers.Authorization = "Bearer " + sent;
+    let response;
     try {
-      await fn();
+      response = await fetch(window.API_BASE + path, { method, cache: "no-store", headers, body: body ? JSON.stringify(body) : undefined });
     } catch (err) {
-      container.innerHTML = errorBox(err);
+      throw new Error("Couldn’t reach the server. It sleeps when idle, so wait a minute and try again.");
+    }
+    if (response.status === 401) {
+      // The request was refused before it did anything, so sending it again is safe.
+      if (password === sent) await askPassword(Boolean(sent));
+      return api(path, method, body);
+    }
+    if (!response.ok) {
+      const detail = await response.json().then((j) => j.detail).catch(() => "");
+      throw new Error(typeof detail === "string" && detail ? detail : `The server returned an error (${response.status}).`);
+    }
+    return response.json();
+  }
+
+  let dataPromise;
+  const daily = () => (dataPromise ??= fetch("../data/latest.json", { cache: "no-store" })
+    .then((r) => { if (!r.ok) throw new Error("Today’s data couldn’t be loaded."); return r.json(); })
+    .catch((err) => { dataPromise = null; throw err; }));
+
+  // Runs an async step into a box, with a waiting message and a readable failure.
+  async function into(box, work, waiting = "Loading…") {
+    box.innerHTML = `<p class="muted" role="status">${waiting}</p>`;
+    try {
+      await work();
+    } catch (err) {
+      box.innerHTML = `<p class="note" role="alert">${esc(err.message)}</p>`;
     }
   }
 
-  // ── Overview ─────────────────────────────────────────────────────────────
-  async function pageOverview(main) {
-    await withLoading(main, async () => {
-      const ov = await apiGet("/api/portfolio/overview");
-      main.innerHTML =
-        `<div class="page-header"><h1>Overview</h1><div class="sub">Navigate your workflow from one interface.</div></div>` +
-        `<div class="grid grid-4">` +
-        statCard("Holdings", ov.holdings_count) +
-        statCard("Total Shares", fmtNum(ov.total_shares, 3)) +
-        statCard("Newsletter Exists", ov.newsletter_exists ? "Yes" : "No") +
-        statCard("HTML Size", fmtNum(ov.newsletter_html_size, 0) + " B") +
-        `</div>` +
-        card("Current Holdings", table(ov.holdings, [
-          { key: "ticker", label: "Ticker" },
-          { key: "shares", label: "Shares", num: true, fmt: v => fmtNum(v, 3) },
-          { key: "cost_basis", label: "Cost Basis", num: true, fmt: v => fmtMoney(v) },
-        ])) +
-        card("Workflow", `<ol style="margin:0;padding-left:18px;font-size:13px;color:var(--text-secondary);line-height:2;">
-            <li>Edit holdings &amp; transactions in <b>Portfolio</b></li>
-            <li>Review live signals in <b>Monitor</b>, <b>Factors</b>, <b>Market Workbench</b></li>
-            <li>Generate target weights in <b>Construction</b>, test them in <b>Backtesting</b></li>
-            <li>Approve trades in <b>Execution</b></li>
-            <li>The real daily email + public dashboard run on their own schedule — see <b>Newsletter</b></li>
-          </ol>`);
-    });
+  function say(el, text, bad) {
+    el.textContent = text;
+    el.className = "msg " + (bad ? "down" : "muted");
   }
 
-  // ── Portfolio ────────────────────────────────────────────────────────────
-  async function pagePortfolio(main) {
-    main.innerHTML = `<div class="page-header"><h1>Portfolio</h1><div class="sub">Edit holdings and the transaction log — shared with the daily email pipeline.</div></div>
-      <div class="tabs" role="tablist">
-        <button class="tab" role="tab" aria-selected="true" data-tab="holdings">Holdings</button>
-        <button class="tab" role="tab" aria-selected="false" data-tab="transactions">Transactions</button>
-      </div>
-      <div id="tab-body" role="tabpanel"></div>`;
-    const body = main.querySelector("#tab-body");
-    main.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
-      main.querySelectorAll(".tab").forEach(x => x.setAttribute("aria-selected", "false"));
-      t.setAttribute("aria-selected", "true");
-      t.dataset.tab === "holdings" ? renderHoldingsTab(body) : renderTxnsTab(body);
+  function head(title, sub) {
+    return `<h1>${title}</h1><p class="sub">${sub}</p>`;
+  }
+
+  function tabs(box, names, draw) {
+    box.innerHTML = `<div class="tabs" role="group">${names.map((n, i) => `<button type="button" data-tab="${n}" aria-pressed="${!i}">${n}</button>`).join("")}</div><div class="panel"></div>`;
+    const panel = $(".panel", box);
+    $$("[data-tab]", box).forEach((b) => (b.onclick = () => {
+      $$("[data-tab]", box).forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      draw[b.dataset.tab](panel);
     }));
-    await renderHoldingsTab(body);
+    draw[names[0]](panel);
   }
 
-  async function renderHoldingsTab(body) {
-    await withLoading(body, async () => {
-      const holdings = await apiGet("/api/portfolio/holdings");
-      const rowHtml = (h, i) => `<tr data-i="${i}">
-          <td><input type="text" class="h-ticker" value="${esc(h.ticker)}" aria-label="Ticker" style="width:90px;"></td>
-          <td class="num"><input type="number" class="h-shares" value="${h.shares}" step="0.001" aria-label="Shares" style="width:110px;text-align:right;"></td>
-          <td class="num"><input type="number" class="h-cost" value="${h.cost_basis}" step="0.01" aria-label="Cost basis" style="width:110px;text-align:right;"></td>
-          <td><button class="btn danger small h-remove" aria-label="Remove ${esc(h.ticker) || "row"}">Remove</button></td>
-        </tr>`;
-      body.innerHTML = card("Holdings", `
-        <div class="table-wrap"><table><thead><tr><th scope="col">Ticker</th><th scope="col" class="num">Shares</th><th scope="col" class="num">Cost Basis</th><th scope="col"></th></tr></thead>
-        <tbody id="holdings-rows">${holdings.map(rowHtml).join("")}</tbody></table></div>
-        <div class="btn-row" style="margin-top:14px;">
-          <button class="btn" id="add-row">Add Row</button>
-          <button class="btn primary" id="save-holdings">Save Holdings</button>
-        </div>
-        <div id="holdings-msg" class="small" style="margin-top:8px;"></div>
-      `);
-      const rowsEl = body.querySelector("#holdings-rows");
-      function wireRemove() {
-        rowsEl.querySelectorAll(".h-remove").forEach(b => b.onclick = () => b.closest("tr").remove());
-      }
-      wireRemove();
-      body.querySelector("#add-row").onclick = () => {
-        rowsEl.insertAdjacentHTML("beforeend", rowHtml({ ticker: "", shares: 0, cost_basis: 0 }, rowsEl.children.length));
-        wireRemove();
+  // ── Holdings ────────────────────────────────────────────────────────────
+  function afterTrade(holdings, trade) {
+    const held = holdings.find((h) => h.ticker === trade.ticker);
+    const before = held?.shares || 0;
+    const shares = +(before + (trade.action === "sell" ? -trade.shares : trade.shares)).toFixed(6);
+    // Buys change the average cost; sells leave it alone.
+    const cost = trade.action === "sell" ? held?.cost_basis || 0 : (before * (held?.cost_basis || 0) + trade.shares * trade.price) / shares;
+    return { before, shares, cost: +cost.toFixed(4) };
+  }
+
+  function applyTrade(holdings, trade) {
+    const next = afterTrade(holdings, trade);
+    const others = holdings.filter((h) => h.ticker !== trade.ticker);
+    if (next.shares <= 0) return others;
+    const row = { ticker: trade.ticker, shares: next.shares, cost_basis: next.cost };
+    return holdings.some((h) => h.ticker === trade.ticker) ? holdings.map((h) => (h.ticker === trade.ticker ? row : h)) : others.concat(row);
+  }
+
+  async function pageHoldings() {
+    main.innerHTML = head("Holdings", "What you own feeds the dashboard and both emails.") + '<div id="holdings-body"></div>';
+    await into($("#holdings-body"), async () => {
+      const [holdings, trades, today] = await Promise.all([api("/api/portfolio/holdings"), api("/api/portfolio/transactions"), daily().catch(() => null)]);
+      drawHoldings(holdings, trades, today);
+    }, "Loading your holdings…");
+  }
+
+  function drawHoldings(holdings, trades, today, notice = "") {
+    const priced = new Map((today?.holdings || []).map((h) => [h.ticker, h]));
+    const rows = holdings.map((h) => {
+      const price = priced.get(h.ticker)?.price;
+      const value = num(price) ? price * h.shares : null;
+      const gain = num(price) && h.cost_basis ? (price / h.cost_basis - 1) * 100 : null;
+      return [esc(h.ticker), qty(h.shares), money(h.cost_basis), money(price), money(value), colored(gain, 1)];
+    });
+
+    $("#holdings-body").innerHTML = `
+      <h2>What you own</h2>
+      <div id="own">${table(["Stock", "Shares", "Average cost", "Last close", "Value", "Gain"], rows)}
+        <div class="actions"><button type="button" id="edit">Correct these numbers</button></div></div>
+      <p class="msg muted" id="own-msg" role="status">${esc(notice)}</p>
+
+      <h2>Record a trade</h2>
+      <form id="trade" novalidate>
+        <label>Date<input type="date" name="date" value="${new Date().toLocaleDateString("en-CA")}" required></label>
+        <label>Stock<input name="ticker" list="tickers" autocomplete="off" required></label>
+        <label>Type<select name="action"><option value="buy">Buy</option><option value="sell">Sell</option><option value="dividend">Reinvested dividend</option></select></label>
+        <label>Shares<input type="number" name="shares" step="any" min="0" required></label>
+        <label>Price per share<input type="number" name="price" step="any" min="0" required></label>
+        <label class="wide">Note<input name="notes" autocomplete="off"></label>
+        <label class="check"><input type="checkbox" name="sync" checked> Also update what I own</label>
+        <p class="wide muted" id="preview" aria-live="polite"></p>
+        <button type="submit" class="primary">Record trade</button>
+      </form>
+      <datalist id="tickers">${holdings.map((h) => `<option value="${esc(h.ticker)}">`).join("")}</datalist>
+      <p class="msg" id="trade-msg" role="status"></p>
+
+      <h2>Trade history</h2>
+      ${table(["Date", "Stock", "Type", "Shares", "Price", "Note"], [...trades].sort((a, b) => String(b.date).localeCompare(String(a.date))).map((t) =>
+        [esc(String(t.date).slice(0, 10)), esc(t.ticker), esc(t.action), qty(+t.shares), money(+t.price), esc(t.notes && t.notes !== "nan" ? t.notes : "")]))}`;
+
+    $("#edit").onclick = () => editHoldings(holdings, trades, today);
+
+    const form = $("#trade"), msg = $("#trade-msg");
+    const read = () => {
+      const f = new FormData(form);
+      const dividend = f.get("action") === "dividend";
+      return {
+        date: f.get("date"), ticker: String(f.get("ticker")).trim().toUpperCase(),
+        action: dividend ? "buy" : f.get("action"),
+        shares: parseFloat(f.get("shares")), price: parseFloat(f.get("price")),
+        notes: String(f.get("notes")).trim() || (dividend ? "Dividend" : ""), sync: f.has("sync"),
       };
-      body.querySelector("#save-holdings").onclick = async (e) => {
-        const btn = e.currentTarget, msg = body.querySelector("#holdings-msg");
-        const rows = [...rowsEl.querySelectorAll("tr")].map(tr => ({
-          ticker: tr.querySelector(".h-ticker").value.trim().toUpperCase(),
-          shares: parseFloat(tr.querySelector(".h-shares").value) || 0,
-          cost_basis: parseFloat(tr.querySelector(".h-cost").value) || 0,
-        })).filter(r => r.ticker);
-        btn.disabled = true; msg.textContent = "Saving…"; msg.className = "small muted";
-        try {
-          const res = await apiSend("PUT", "/api/portfolio/holdings", rows);
-          msg.textContent = `Saved ${res.saved} holding(s).`; msg.className = "small up";
-        } catch (err) {
-          msg.textContent = err.message; msg.className = "small down";
-        } finally { btn.disabled = false; }
-      };
-    });
-  }
-
-  async function renderTxnsTab(body) {
-    await withLoading(body, async () => {
-      const txns = await apiGet("/api/portfolio/transactions");
-      body.innerHTML = card("Add Transaction", `
-          <div class="grid grid-4">
-            <div class="field"><label for="t-date">Date</label><input type="date" id="t-date" value="${new Date().toISOString().slice(0,10)}"></div>
-            <div class="field"><label for="t-ticker">Ticker</label><input type="text" id="t-ticker"></div>
-            <div class="field"><label for="t-action">Action</label><select id="t-action"><option value="buy">Buy</option><option value="sell">Sell</option></select></div>
-            <div class="field"><label for="t-shares">Shares</label><input type="number" id="t-shares" step="0.001"></div>
-            <div class="field"><label for="t-price">Price</label><input type="number" id="t-price" step="0.01"></div>
-            <div class="field" style="grid-column:span 2;"><label for="t-notes">Notes</label><input type="text" id="t-notes"></div>
-          </div>
-          <div class="btn-row" style="margin-top:12px;"><button class="btn primary" id="add-txn">Add Transaction</button></div>
-          <div id="txn-msg" class="small" style="margin-top:8px;"></div>
-        `) +
-        card("Transaction Log", table(txns, [
-          { key: "date", label: "Date" }, { key: "ticker", label: "Ticker" }, { key: "action", label: "Action" },
-          { key: "shares", label: "Shares", num: true, fmt: v => fmtNum(v, 3) },
-          { key: "price", label: "Price", num: true, fmt: v => fmtMoney(v) },
-          { key: "notes", label: "Notes" },
-        ]), ` <span class="count">${txns.length}</span>`);
-      body.querySelector("#add-txn").onclick = async (e) => {
-        const btn = e.currentTarget, msg = body.querySelector("#txn-msg");
-        const payload = {
-          date: body.querySelector("#t-date").value,
-          ticker: body.querySelector("#t-ticker").value.trim().toUpperCase(),
-          action: body.querySelector("#t-action").value,
-          shares: parseFloat(body.querySelector("#t-shares").value) || 0,
-          price: parseFloat(body.querySelector("#t-price").value) || 0,
-          notes: body.querySelector("#t-notes").value,
-        };
-        if (!payload.ticker || !payload.shares || !payload.price) { msg.textContent = "Ticker, shares and price are required."; msg.className = "small down"; return; }
-        btn.disabled = true; msg.textContent = "Saving…"; msg.className = "small muted";
-        try {
-          await apiSend("POST", "/api/portfolio/transactions", payload);
-          msg.textContent = "Added."; msg.className = "small up";
-          renderTxnsTab(body);
-        } catch (err) {
-          msg.textContent = err.message; msg.className = "small down"; btn.disabled = false;
-        }
-      };
-    });
-  }
-
-  // ── Monitor ──────────────────────────────────────────────────────────────
-  async function pageMonitor(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/monitor");
-      main.innerHTML = `<div class="page-header"><h1>Monitor</h1><div class="sub">${esc(d.message || "")}</div></div>`;
-      if (d.status !== "Ready") { main.innerHTML += `<p class="empty">${esc(d.message || "Unavailable")}</p>`; return; }
-      main.innerHTML +=
-        `<div class="grid grid-4">` +
-        statCard("Benchmark", esc(d.benchmark)) +
-        statCard("SPY Daily", pill(d.spy_daily)) +
-        statCard("SPY Weekly", pill(d.spy_weekly)) +
-        statCard("SPY YTD", pill(d.spy_ytd)) +
-        `</div>` +
-        card("Holdings", table(d.holdings, [
-          { key: "ticker", label: "Ticker" }, { key: "sector", label: "Sector" },
-          { key: "latest_price", label: "Price", num: true, fmt: v => fmtMoney(v) },
-          { key: "daily_move_pct", label: "1D", num: true, fmt: v => pill(v) },
-          { key: "weekly_move_pct", label: "1W", num: true, fmt: v => pill(v) },
-          { key: "monthly_move_pct", label: "1M", num: true, fmt: v => pill(v) },
-          { key: "ytd_move_pct", label: "YTD", num: true, fmt: v => pill(v) },
-          { key: "distance_from_52w_high_pct", label: "52W", num: true, fmt: v => fmtPct(v, 1) },
-          { key: "volume_vs_30d_avg", label: "Vol x30d", num: true, fmt: v => v != null ? Number(v).toFixed(2) + "x" : "—" },
-        ]));
-    });
-  }
-
-  // ── Market Workbench ─────────────────────────────────────────────────────
-  async function pageMarket(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/market/overview");
-      main.innerHTML = `<div class="page-header"><h1>Market Workbench</h1><div class="sub">Catalysts, SEC signals, macro and sector leadership.</div></div>` +
-        card("Upcoming Catalysts (14d)", table(d.catalysts, [
-          { key: "Date", label: "Date" }, { key: "Ticker", label: "Ticker" }, { key: "Event Type", label: "Type" }, { key: "Details", label: "Details" },
-        ])) +
-        card("SEC Filing Signals", table(d.sec_diff, [
-          { key: "Ticker", label: "Ticker" }, { key: "Form", label: "Form" }, { key: "Tracked Language", label: "Signals" },
-        ])) +
-        card("Portfolio Drift vs Equal-Weight", table(d.portfolio_drift, [
-          { key: "Ticker", label: "Ticker" },
-          { key: "Current Weight (%)", label: "Current", num: true, fmt: v => fmtPct(v, 1) },
-          { key: "Target Weight (%)", label: "Target", num: true, fmt: v => fmtPct(v, 1) },
-          { key: "Drift (%)", label: "Drift", num: true, fmt: v => pill(v, 1) },
-        ])) +
-        `<div class="grid grid-2">` +
-        card("Macro Indicators", table((d.macro && d.macro.Indicators) || [], [
-          { key: "Indicator", label: "Indicator" }, { key: "Latest", label: "Latest", num: true, fmt: v => fmtNum(v) },
-          { key: "Daily Change (%)", label: "1D", num: true, fmt: v => pill(v) },
-        ])) +
-        card("Sector Leadership", table((d.macro && d.macro["Sector Leadership"]) || [], [
-          { key: "Sector", label: "Sector" },
-          { key: "Weekly Move (%)", label: "1W", num: true, fmt: v => pill(v) },
-          { key: "Monthly Move (%)", label: "1M", num: true, fmt: v => pill(v) },
-        ])) +
-        `</div>`;
-    });
-  }
-
-  // ── Analytics ────────────────────────────────────────────────────────────
-  async function pageAnalytics(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/analytics");
-      main.innerHTML = `<div class="page-header"><h1>Analytics</h1><div class="sub">${esc(d.source_note || "")}</div></div>` +
-        card("Allocation", barList(d.allocation, "ticker", "weight_pct", v => v.toFixed(1) + "%")) +
-        card("Sector Exposure", barList(d.sector_exposure, "sector", "weight_pct", v => v.toFixed(1) + "%")) +
-        card("Daily Attribution", table(d.daily_attribution, [
-          { key: "ticker", label: "Ticker" },
-          { key: "daily_pl", label: "Daily P&L", num: true, fmt: v => `<span class="${dirClass(v)}">${fmtMoney(v)}</span>` },
-        ])) +
-        card("Rolling Returns (last 10 days)", table((d.rolling_returns || []).slice(-10).reverse(), [
-          { key: "date", label: "Date" },
-          { key: "rolling_5d_return_pct", label: "5-day", num: true, fmt: v => pill(v) },
-          { key: "rolling_21d_return_pct", label: "21-day", num: true, fmt: v => pill(v) },
-        ])) +
-        card("Drawdown (tail)", table((d.drawdown || []).slice(-10), [
-          { key: "date", label: "Date" }, { key: "drawdown_pct", label: "Drawdown", num: true, fmt: v => pill(v) },
-        ]));
-    });
-  }
-
-  // ── Factors ──────────────────────────────────────────────────────────────
-  async function pageFactors(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/factors");
-      main.innerHTML = `<div class="page-header"><h1>Factors</h1><div class="sub">Composite momentum / volatility / relative-strength scoring.</div></div>` +
-        card("Factor Signals", table(d.signals, [
-          { key: "ticker", label: "Ticker" },
-          { key: "composite_score", label: "Composite", num: true, fmt: v => fmtNum(v, 1) },
-          { key: "signal_label", label: "Signal" },
-          { key: "momentum_21d_pct", label: "Mom 21d", num: true, fmt: v => pill(v) },
-          { key: "volatility_21d_pct", label: "Vol 21d", num: true, fmt: v => fmtPct(v, 1) },
-          { key: "relative_strength_21d_pct", label: "RS vs SPY", num: true, fmt: v => pill(v) },
-          { key: "drawdown_pct", label: "Drawdown", num: true, fmt: v => pill(v) },
-        ]));
-    });
-  }
-
-  // ── Construction ─────────────────────────────────────────────────────────
-  async function pageConstruction(main) {
-    main.innerHTML = `<div class="page-header"><h1>Construction</h1><div class="sub">Factor-driven target weights and rebalance suggestions.</div></div>
-      <div class="card">
-        <h2>Construction Settings</h2>
-        <div class="grid grid-4">
-          <div class="field"><label for="max_pos">Max Position Weight <span class="val" id="v-max_pos">22%</span></label><input type="range" id="max_pos" min="5" max="40" value="22"></div>
-          <div class="field"><label for="max_sector">Max Sector Weight <span class="val" id="v-max_sector">40%</span></label><input type="range" id="max_sector" min="20" max="70" value="40"></div>
-          <div class="field"><label for="min_pos">Min Position Weight <span class="val" id="v-min_pos">2%</span></label><input type="range" id="min_pos" min="0" max="10" value="2"></div>
-          <div class="field"><label for="thresh">Rebalance Threshold <span class="val" id="v-thresh">3%</span></label><input type="range" id="thresh" min="1" max="10" value="3"></div>
-        </div>
-        <div class="btn-row" style="margin-top:14px;"><button class="btn primary" id="run-construction">Run Construction</button></div>
-      </div>
-      <div id="construction-result"></div>`;
-    main.querySelectorAll('input[type="range"]').forEach(r => {
-      const label = main.querySelector("#v-" + (r.id === "thresh" ? "thresh" : r.id));
-      r.addEventListener("input", () => { label.textContent = r.value + "%"; });
-    });
-    main.querySelector("#run-construction").onclick = async (e) => {
-      const btn = e.currentTarget, out = main.querySelector("#construction-result");
-      btn.disabled = true;
-      await withLoading(out, async () => {
-        const params = {
-          max_position_weight: +main.querySelector("#max_pos").value / 100,
-          max_sector_weight: +main.querySelector("#max_sector").value / 100,
-          min_position_weight: +main.querySelector("#min_pos").value / 100,
-          rebalance_threshold: +main.querySelector("#thresh").value / 100,
-        };
-        const d = await apiSend("POST", "/api/construction", params);
-        if (d.status !== "Ready") { out.innerHTML = `<p class="empty">${esc(d.message || "Unavailable")}</p>`; return; }
-        const s = d.summary;
-        out.innerHTML =
-          `<div class="grid grid-4">` +
-          statCard("Portfolio Value", fmtMoney(s.portfolio_value)) +
-          statCard("Rebalance Trades", s.rebalance_trades) +
-          statCard("Est. Volatility", fmtPct(s.estimated_portfolio_volatility_pct, 1)) +
-          statCard("Turnover", fmtPct(s.turnover_pct, 1)) +
-          `</div>` +
-          card("Current vs Target Weights", table(d.targets, [
-            { key: "ticker", label: "Ticker" }, { key: "sector", label: "Sector" }, { key: "action", label: "Action" },
-            { key: "current_weight_pct", label: "Current", num: true, fmt: v => fmtPct(v, 1) },
-            { key: "target_weight_pct", label: "Target", num: true, fmt: v => fmtPct(v, 1) },
-            { key: "trade_value", label: "Trade $", num: true, fmt: v => fmtMoney(v) },
-          ])) +
-          card("Rebalance Suggestions", d.trades.length
-            ? table(d.trades, [
-                { key: "ticker", label: "Ticker" }, { key: "action", label: "Action" },
-                { key: "trade_value", label: "Trade $", num: true, fmt: v => fmtMoney(v) },
-                { key: "weight_drift_pct", label: "Drift", num: true, fmt: v => pill(v, 1) },
-              ]) + `<div class="btn-row" style="margin-top:12px;"><button class="btn primary" id="save-reco">Save to Execution Queue</button></div><div id="reco-msg" class="small" style="margin-top:8px;"></div>`
-            : '<p class="empty">No rebalance trades exceed the configured threshold.</p>') +
-          card("Sector Constraint View", table(d.sector_targets, [
-            { key: "sector", label: "Sector" },
-            { key: "current_weight_pct", label: "Current", num: true, fmt: v => fmtPct(v, 1) },
-            { key: "target_weight_pct", label: "Target", num: true, fmt: v => fmtPct(v, 1) },
-          ]));
-        const saveBtn = out.querySelector("#save-reco");
-        if (saveBtn) saveBtn.onclick = async () => {
-          const msg = out.querySelector("#reco-msg");
-          saveBtn.disabled = true; msg.textContent = "Saving…"; msg.className = "small muted";
-          try {
-            const res = await apiSend("POST", "/api/construction/save-recommendations", { trades: d.trades });
-            msg.textContent = `Saved ${res.saved} recommendation(s) — see Execution.`; msg.className = "small up";
-          } catch (err) { msg.textContent = err.message; msg.className = "small down"; saveBtn.disabled = false; }
-        };
-      });
-      btn.disabled = false;
     };
-  }
-
-  // ── Backtesting ──────────────────────────────────────────────────────────
-  async function pageBacktesting(main) {
-    main.innerHTML = `<div class="page-header"><h1>Backtesting</h1><div class="sub">Rolling rebalance simulation against a benchmark.</div></div>
-      <div class="card">
-        <h2>Backtest Settings</h2>
-        <div class="grid grid-4">
-          <div class="field"><label for="bt-bench">Benchmark</label><input type="text" id="bt-bench" value="SPY"></div>
-          <div class="field"><label for="bt-look">Lookback Days <span class="val" id="v-bt-look">180</span></label><input type="range" id="bt-look" min="90" max="365" value="180" step="15"></div>
-          <div class="field"><label for="bt-freq">Rebalance Freq (Days) <span class="val" id="v-bt-freq">21</span></label><input type="range" id="bt-freq" min="5" max="63" value="21"></div>
-          <div class="field"><label for="bt-cost">Txn Cost (bps) <span class="val" id="v-bt-cost">10</span></label><input type="range" id="bt-cost" min="0" max="50" value="10"></div>
-        </div>
-        <div class="field" style="max-width:220px;margin-top:10px;"><label for="bt-cap">Initial Capital</label><input type="number" id="bt-cap" value="10000" step="1000"></div>
-        <div class="btn-row" style="margin-top:14px;"><button class="btn primary" id="run-bt">Run Backtest</button></div>
-      </div>
-      <div id="bt-result"></div>`;
-    main.querySelectorAll('input[type="range"]').forEach(r => {
-      const map = { "bt-look": "v-bt-look", "bt-freq": "v-bt-freq", "bt-cost": "v-bt-cost" };
-      const label = main.querySelector("#" + map[r.id]);
-      r.addEventListener("input", () => { label.textContent = r.value; });
-    });
-    main.querySelector("#run-bt").onclick = async (e) => {
-      const btn = e.currentTarget, out = main.querySelector("#bt-result");
-      btn.disabled = true;
-      await withLoading(out, async () => {
-        const params = {
-          benchmark: main.querySelector("#bt-bench").value.toUpperCase().trim() || "SPY",
-          lookback_days: +main.querySelector("#bt-look").value,
-          rebalance_frequency_days: +main.querySelector("#bt-freq").value,
-          transaction_cost_bps: +main.querySelector("#bt-cost").value,
-          initial_capital: +main.querySelector("#bt-cap").value || 10000,
-        };
-        const d = await apiSend("POST", "/api/backtesting", params);
-        if (d.status !== "Ready") { out.innerHTML = `<p class="empty">${esc(d.message || "Unavailable")}</p>`; return; }
-        const m = d.metrics;
-        out.innerHTML =
-          `<div class="grid grid-4">` +
-          statCard("Strategy Return", fmtPct(m.strategy_total_return_pct), null, dirClass(m.strategy_total_return_pct)) +
-          statCard("Benchmark Return", fmtPct(m.benchmark_total_return_pct)) +
-          statCard("Active Return", fmtPct(m.active_return_pct), null, dirClass(m.active_return_pct)) +
-          statCard("Max Drawdown", fmtPct(m.max_drawdown_pct), null, "down") +
-          `</div><div class="grid grid-4">` +
-          statCard("Sharpe", fmtNum(m.sharpe_ratio)) +
-          statCard("Sortino", fmtNum(m.sortino_ratio)) +
-          statCard("Beta", fmtNum(m.beta_to_benchmark)) +
-          statCard("Ann. Alpha", fmtPct(m.annualized_alpha_pct)) +
-          `</div>` +
-          card("Strategy vs Benchmark (equity curve, tail)", table((d.equity_curve || []).slice(-15), [
-            { key: "date", label: "Date" },
-            { key: "strategy_value", label: "Strategy $", num: true, fmt: v => fmtMoney(v) },
-            { key: "benchmark_value", label: "Benchmark $", num: true, fmt: v => fmtMoney(v) },
-          ])) +
-          card("Factor Contribution", table(d.factor_contribution, [
-            { key: "ticker", label: "Ticker" },
-            { key: "avg_composite_score", label: "Avg Composite", num: true, fmt: v => fmtNum(v, 1) },
-            { key: "avg_momentum_score", label: "Avg Momentum", num: true, fmt: v => fmtNum(v, 1) },
-          ]));
-      });
-      btn.disabled = false;
+    const problem = (t) => {
+      if (!t.date || !t.ticker) return "Enter a date and a stock.";
+      if (!(t.shares > 0) || !(t.price > 0)) return "Shares and price must be more than zero.";
+      const owned = holdings.find((h) => h.ticker === t.ticker)?.shares || 0;
+      if (t.sync && t.action === "sell" && t.shares > owned + 1e-9) return `You only own ${qty(owned)} shares of ${t.ticker}.`;
+      return "";
     };
-  }
-
-  // ── Execution ────────────────────────────────────────────────────────────
-  async function pageExecution(main) {
-    main.innerHTML = `<div class="page-header"><h1>Execution</h1><div class="sub">Approve/reject rebalance recommendations and view the paper-trade ledger.</div></div><div id="exec-body"></div>`;
-    const body = main.querySelector("#exec-body");
-    await withLoading(body, async () => {
-      let summary;
+    form.oninput = () => {
+      const t = read(), preview = $("#preview");
+      if (!t.sync || problem(t)) { preview.textContent = t.sync ? "" : "Only the history will change, not what you own."; return; }
+      const next = afterTrade(holdings, t);
+      preview.textContent = next.shares <= 0 ? `${t.ticker} will be removed from what you own.`
+        : `${t.ticker} will go from ${qty(next.before)} to ${qty(next.shares)} shares, at an average cost of ${money(next.cost)}.`;
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const t = read(), wrong = problem(t);
+      if (wrong) return say(msg, wrong, true);
+      const button = $("button[type=submit]", form);
+      button.disabled = true;
+      say(msg, "Saving…");
+      const { sync, ...trade } = t;
       try {
-        summary = await apiGet("/api/execution/summary");
+        await api("/api/portfolio/transactions", "POST", trade);
       } catch (err) {
-        body.innerHTML = `<div class="error-box">Execution ledger isn't available yet — this backend needs DATABASE_URL (Neon) configured. (${esc(err.message)})</div>`;
-        return;
+        button.disabled = false;
+        return say(msg, err.message, true);
       }
-      const [pending, ledger, audit] = await Promise.all([
-        apiGet("/api/execution/recommendations?status=Pending"),
-        apiGet("/api/execution/ledger"),
-        apiGet("/api/execution/audit"),
-      ]);
-      body.innerHTML =
-        `<div class="grid grid-4">` +
-        statCard("Pending", summary.pending_recommendations) +
-        statCard("Paper Trades", summary.paper_trades) +
-        statCard("Traded Value", fmtMoney(summary.total_paper_traded_value)) +
-        statCard("Simulated Cash", fmtMoney(summary.cash_balance)) +
-        `</div>` +
-        card("Simulated Cash Balance", `<div class="field" style="max-width:220px;"><label for="cash-val">Set Balance</label><input type="number" id="cash-val" value="${summary.cash_balance}" step="100"></div>
-            <div class="btn-row" style="margin-top:10px;"><button class="btn" id="save-cash">Update</button></div>`) +
-        card("Pending Recommendations", pending.length ? renderPendingTable(pending) : '<p class="empty">No pending recommendations. Save some from Construction first.</p>') +
-        card("Paper Trade Ledger", table(ledger, [
-          { key: "executed_at", label: "Executed" }, { key: "ticker", label: "Ticker" }, { key: "action", label: "Action" },
-          { key: "trade_value", label: "Value", num: true, fmt: v => fmtMoney(v) },
-          { key: "simulated_price", label: "Price", num: true, fmt: v => v != null ? fmtMoney(v) : "—" },
-        ])) +
-        card("Execution Audit Trail", table(audit, [
-          { key: "created_at", label: "When" }, { key: "event_type", label: "Event" }, { key: "ticker", label: "Ticker" }, { key: "message", label: "Message" },
-        ]));
-      body.querySelector("#save-cash").onclick = async () => {
-        await apiSend("POST", "/api/execution/cash", { value: +body.querySelector("#cash-val").value || 0 });
-        pageExecution(main);
-      };
-      wirePendingActions(body, main);
-    });
-  }
-
-  function renderPendingTable(pending) {
-    const rows = pending.map(r => `<tr>
-        <td>${esc(r.id)}</td><td><b>${esc(r.ticker)}</b></td><td>${esc(r.action)}</td>
-        <td class="num tnum">${fmtMoney(r.trade_value)}</td><td class="num tnum">${fmtPct(r.weight_drift_pct, 1)}</td>
-        <td><input type="text" class="rec-note" placeholder="note" aria-label="Decision note for ${esc(r.ticker)}" style="width:120px;"></td>
-        <td><input type="number" class="rec-price" placeholder="sim. price" aria-label="Simulated execution price for ${esc(r.ticker)}" style="width:90px;"></td>
-        <td class="btn-row"><button class="btn primary small rec-approve" data-id="${r.id}">Approve</button><button class="btn danger small rec-reject" data-id="${r.id}">Reject</button></td>
-      </tr>`).join("");
-    return `<div class="table-wrap"><table><thead><tr><th scope="col">ID</th><th scope="col">Ticker</th><th scope="col">Action</th><th scope="col" class="num">Trade $</th><th scope="col" class="num">Drift</th><th scope="col">Note</th><th scope="col">Sim. Price</th><th scope="col"></th></tr></thead><tbody>${rows}</tbody></table></div>`;
-  }
-
-  function wirePendingActions(body, main) {
-    body.querySelectorAll(".rec-approve, .rec-reject").forEach(btn => {
-      btn.onclick = async () => {
-        const tr = btn.closest("tr");
-        const id = btn.dataset.id;
-        const note = tr.querySelector(".rec-note").value;
-        const price = parseFloat(tr.querySelector(".rec-price").value) || null;
-        const action = btn.classList.contains("rec-approve") ? "approve" : "reject";
-        btn.disabled = true;
+      let owned = holdings, note = "Trade recorded.";
+      if (sync) {
         try {
-          await apiSend("POST", `/api/execution/recommendations/${id}/${action}`, { note, simulated_price: price });
-          pageExecution(main);
+          owned = applyTrade(holdings, t);
+          await api("/api/portfolio/holdings", "PUT", owned);
+          note = "Trade recorded and what you own is updated.";
         } catch (err) {
-          alert(err.message);
-          btn.disabled = false;
+          owned = holdings;
+          note = `Trade recorded, but what you own was not updated: ${err.message} Use “Correct these numbers”, and don’t record the trade again.`;
         }
-      };
-    });
+      }
+      drawHoldings(owned, [trade].concat(trades), today, note);
+      $("#own-msg").scrollIntoView({ block: "center" });
+    };
   }
 
-  // ── Alerts ───────────────────────────────────────────────────────────────
-  async function pageAlerts(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/alerts");
-      main.innerHTML = `<div class="page-header"><h1>Alerts</h1><div class="sub">Recomputed live on every visit.</div></div>` +
-        `<div class="grid grid-2">` +
-        statCard("Total Alerts", d.summary.total_alerts) +
-        statCard("High Severity", d.summary.high_severity_alerts) +
-        `</div>` +
-        card("Active Alerts", d.alerts.length ? d.alerts.map(a => `
-            <div class="list-row" style="display:flex;gap:10px;padding:9px 0;border-bottom:1px solid var(--border);">
-              ${badge(a.severity)}
-              <div style="font-size:13px;color:var(--text-secondary);">${a.ticker ? `<b>${esc(a.ticker)}</b> — ` : ""}${esc(a.message || a.title)}</div>
-            </div>`).join("") : '<p class="empty">No active alerts.</p>');
-    });
+  function editHoldings(holdings, trades, today) {
+    const row = (h) => `<tr>
+      <th scope="row"><input class="t" value="${esc(h.ticker)}" aria-label="Stock"></th>
+      <td><input class="s" type="number" step="any" min="0" value="${h.shares ?? ""}" aria-label="Shares"></td>
+      <td><input class="c" type="number" step="any" min="0" value="${h.cost_basis ?? ""}" aria-label="Average cost"></td>
+      <td><button type="button" class="remove" aria-label="Remove ${esc(h.ticker) || "this row"}">Remove</button></td></tr>`;
+    $("#own").innerHTML = `
+      <div class="scroll"><table class="data"><thead><tr><th scope="col">Stock</th><th scope="col">Shares</th><th scope="col">Average cost</th><th scope="col"><span class="sr">Remove</span></th></tr></thead>
+      <tbody>${holdings.map(row).join("")}</tbody></table></div>
+      <div class="actions"><button type="button" id="add">Add a stock</button><button type="button" id="cancel">Cancel</button><button type="button" id="save" class="primary">Save</button></div>`;
+    const body = $("#own tbody"), msg = $("#own-msg");
+    body.onclick = (e) => e.target.closest(".remove")?.closest("tr").remove();
+    $("#add").onclick = () => body.insertAdjacentHTML("beforeend", row({ ticker: "" }));
+    $("#cancel").onclick = () => drawHoldings(holdings, trades, today);
+    $("#save").onclick = async (e) => {
+      const rows = $$("tr", body).map((tr) => ({
+        ticker: $(".t", tr).value.trim().toUpperCase(), shares: parseFloat($(".s", tr).value), cost_basis: parseFloat($(".c", tr).value) || 0,
+      })).filter((r) => r.ticker || r.shares);
+      if (rows.some((r) => !r.ticker || !(r.shares > 0))) return say(msg, "Every row needs a stock and more than zero shares.", true);
+      e.target.disabled = true;
+      say(msg, "Saving…");
+      try {
+        await api("/api/portfolio/holdings", "PUT", rows);
+        drawHoldings(rows, trades, today, "Saved.");
+      } catch (err) {
+        e.target.disabled = false;
+        say(msg, err.message, true);
+      }
+    };
   }
 
-  // ── Newsletter ───────────────────────────────────────────────────────────
-  async function pageNewsletter(main) {
-    await withLoading(main, async () => {
-      const d = await apiGet("/api/newsletter/status");
-      const last = d.last_run;
-      main.innerHTML = `<div class="page-header"><h1>Newsletter</h1><div class="sub">The real daily email + public dashboard run on their own local schedule.</div></div>` +
-        card("Live Dashboard", `<p style="font-size:13px;color:var(--text-secondary);">The redesigned daily brief is published at:</p>
-            <p><a href="${esc(d.dashboard_url)}" target="_blank" rel="noopener">${esc(d.dashboard_url)} ↗</a></p>`) +
-        card("Last Pipeline Run", last
-          ? table([last], [
-              { key: "date", label: "Date" },
-              { key: "generate_ok", label: "Generated", fmt: v => v ? "✓" : "✗" },
-              { key: "send_ok", label: "Sent", fmt: v => v == null ? "—" : (v ? "✓" : "✗") },
-              { key: "deploy_ok", label: "Deployed", fmt: v => v == null ? "—" : (v ? "✓" : "✗") },
-              { key: "error", label: "Error" },
-            ])
-          : '<p class="empty">No run recorded yet — this needs DATABASE_URL configured on the local pipeline too.</p>') +
-        card("Why no \"Generate Now\" button", `<p style="font-size:13px;color:var(--text-secondary);line-height:1.6;">
-            Triggering the real pipeline from a public web app would risk sending a duplicate email and needs every
-            local secret (Gmail app password, API keys) duplicated on Render. Generation stays on the local machine's
-            schedule — this page just shows whether it last succeeded.</p>`);
-    });
-  }
-
-  const ROUTES = {
-    overview: pageOverview, portfolio: pagePortfolio, monitor: pageMonitor, market: pageMarket,
-    analytics: pageAnalytics, factors: pageFactors, construction: pageConstruction,
-    backtesting: pageBacktesting, execution: pageExecution, alerts: pageAlerts, newsletter: pageNewsletter,
+  // ── Research ────────────────────────────────────────────────────────────
+  const change = (series, from) => {
+    const last = series[series.length - 1];
+    return num(last) && num(from) ? (last / from - 1) * 100 : null;
   };
 
-  function go() {
-    const id = (location.hash || "#overview").slice(1);
-    const page = ROUTES[id] ? id : "overview";
-    renderNav(page);
-    ROUTES[page](document.getElementById("main"));
+  function stocksPanel(d, box) {
+    const dates = (d.comparison || []).map((p) => asDate(p.date));
+    if (dates.length < 2) { box.innerHTML = empty("Price history appears after the next daily run."); return; }
+    const end = dates[dates.length - 1];
+    const periods = { Week: new Date(end - 7 * window.PI.DAY), Month: new Date(end - 30 * window.PI.DAY), Year: new Date(end.getFullYear(), 0, 0) };
+    const state = { period: "Year", stock: d.holdings[0]?.ticker, chart: { range: "1Y" } };
+
+    function draw() {
+      const at = Math.max(0, dates.map((x) => x <= periods[state.period]).lastIndexOf(true));
+      const spy = change(d.comparison.map((p) => 1 + p.spy / 100), 1 + d.comparison[at].spy / 100);
+      const rows = d.holdings.map((h) => {
+        const closes = d.prices?.[h.ticker] || [];
+        return { ticker: h.ticker, own: change(closes, closes[at]) };
+      }).sort((a, b) => (b.own ?? -1e9) - (a.own ?? -1e9));
+      box.innerHTML = `
+        <div class="tabs" role="group" aria-label="Period">${Object.keys(periods).map((p) => `<button type="button" data-period="${p}" aria-pressed="${p === state.period}">${p}</button>`).join("")}</div>
+        <p class="muted">The S&amp;P 500 returned ${pct(spy)} over this period. Select a stock to chart it.</p>
+        ${table(["Stock", "Return", "Ahead of S&P by"], rows.map((r) => [
+          `<button type="button" class="ticker" data-stock="${esc(r.ticker)}" aria-pressed="false">${esc(r.ticker)}</button>`,
+          colored(r.own), num(r.own) && num(spy) ? colored(r.own - spy) : "n/a"]))}
+        <h2 id="chart-title"></h2><div class="chart" id="stock-chart"></div>`;
+      $$("[data-period]", box).forEach((b) => (b.onclick = () => { state.period = b.dataset.period; draw(); $(`[data-period="${state.period}"]`, box).focus(); }));
+      $$("[data-stock]", box).forEach((b) => (b.onclick = () => { state.stock = b.dataset.stock; chart(); $("#chart-title", box).scrollIntoView({ block: "nearest" }); }));
+      chart();
+    }
+
+    function chart() {
+      const closes = d.prices?.[state.stock] || [];
+      let base, spyBase;
+      const rows = d.comparison.flatMap((p, i) => {
+        if (!num(closes[i])) return [];
+        base ??= closes[i];
+        spyBase ??= p.spy;
+        return [{ date: p.date, stock: (closes[i] / base - 1) * 100, spy: ((1 + p.spy / 100) / (1 + spyBase / 100) - 1) * 100 }];
+      });
+      $("#chart-title", box).textContent = `${state.stock} against the S&P 500`;
+      lineChart($("#stock-chart", box), rows, [{ key: "stock", label: state.stock, color: "var(--you)", width: 2.5 }, SPY_LINE], state.chart);
+    }
+    draw();
   }
 
-  window.addEventListener("hashchange", go);
-  go();
+  function drawdowns(series) {
+    let peak = -Infinity;
+    return series.map((v) => { peak = Math.max(peak, 1 + v / 100); return ((1 + v / 100) / peak - 1) * 100; });
+  }
+
+  function riskPanel(d, box) {
+    const c = d.comparison || [];
+    if (c.length < 2) { box.innerHTML = empty("Price history appears after the next daily run."); return; }
+    const you = drawdowns(c.map((p) => p.portfolio)), spy = drawdowns(c.map((p) => p.spy));
+    const rows = c.map((p, i) => ({ date: p.date, you: you[i], spy: spy[i] }));
+    const stat = (label, value, note) => `<div><dt>${label}</dt><dd>${value}</dd><small>${note}</small></div>`;
+    const bars = (list, name) => table([name, "Share of portfolio"], list.map((x) => [
+      esc(x.ticker || x.sector), `<span class="meter"><i style="--w:${Math.min(100, x.weight_pct)}%"></i></span>${plain(x.weight_pct)}`]));
+    const corr = d.correlation || {};
+
+    box.innerHTML = `
+      <dl class="stats">
+        ${stat("Biggest fall in the past year", plain(-Math.min(...you)), `S&amp;P 500: ${plain(-Math.min(...spy))}`)}
+        ${stat("Below your peak now", plain(-you[you.length - 1]), `S&amp;P 500: ${plain(-spy[spy.length - 1])}`)}
+        ${stat("Largest position", plain(Math.max(...d.holdings.map((h) => h.weight_pct || 0))), esc([...d.holdings].sort((a, b) => b.weight_pct - a.weight_pct)[0]?.ticker))}
+      </dl>
+      <h2>How far below the peak</h2><div class="chart" id="dd"></div>
+      <h2>Where the money is</h2>${bars([...d.holdings].sort((a, b) => b.weight_pct - a.weight_pct), "Stock")}${bars(d.sector_exposure || [], "Sector")}
+      <h2>Which stocks move together</h2>
+      <p class="muted">Daily returns over the last 60 trading days. 1.00 means in step, 0 means no link. Darker means more alike.</p>
+      ${corr.matrix?.length ? `<div class="scroll"><table class="data corr"><thead><tr><th></th>${corr.tickers.map((t) => `<th scope="col">${esc(t)}</th>`).join("")}</tr></thead><tbody>${corr.tickers.map((t, i) =>
+        `<tr><th scope="row">${esc(t)}</th>${corr.matrix[i].map((v, j) => (i === j ? "<td></td>" : `<td style="--heat:${Math.round(Math.max(0, v) * 55)}%">${v.toFixed(2)}</td>`)).join("")}</tr>`).join("")}</tbody></table></div>` : empty("Not enough price history.")}`;
+    lineChart($("#dd", box), rows, [{ key: "you", label: "You", color: "var(--you)", width: 2.5 }, SPY_LINE], { range: "1Y", rebase: false });
+  }
+
+  let factorCache;
+  function factorsPanel(box) {
+    return into(box, async () => {
+      factorCache ??= await api("/api/factors");
+      const s = factorCache.signals || [];
+      box.innerHTML = `
+        <p class="muted">A score from 0 to 100 built from recent price behaviour: momentum 35%, strength against the S&amp;P 500 25%, calm (low volatility) 20%, closeness to the three-month high 15%, upcoming events 5%. It describes the past few weeks and predicts nothing.</p>
+        ${table(["Stock", "Score", "Past month", "Against S&amp;P", "Volatility", "Off 3-month high"], s.map((r) => [
+          esc(r.ticker), `<span class="meter"><i style="--w:${r.composite_score}%"></i></span>${r.composite_score.toFixed(0)}`,
+          colored(r.momentum_21d_pct, 1), colored(r.relative_strength_21d_pct, 1), plain(r.volatility_21d_pct), plain(-r.drawdown_pct)]))}`;
+    }, "Scoring your stocks. This takes about 20 seconds…");
+  }
+
+  function marketPanel(d, box) {
+    const r = d.regime || {}, rt = d.rates || {}, fg = d.fear_greed || {};
+    const stat = (label, value) => `<div><dt>${label}</dt><dd>${value}</dd></div>`;
+    const releases = (d.macro_events || []).filter((m) => {
+      const day = asDate(m.release_date);
+      return day >= asDate(d.generated_at) && day.getDay() % 6 !== 0;   // official releases aren't at weekends
+    });
+    box.innerHTML = `
+      <dl class="stats">
+        ${stat("10-year Treasury", plain(rt.ten_year_yield, 2))}${stat("VIX", num(rt.vix) ? rt.vix.toFixed(1) : "n/a")}
+        ${stat("Fear and greed", num(fg.score) ? Math.round(fg.score) : "n/a")}${stat("Market regime", esc(r.label || "n/a"))}
+      </dl>
+      <h2>Sectors</h2>${table(["Sector", "Week", "Month"], (d.sector_rotation || []).map((s) => [esc(s.Sector), esc(s.Weekly), esc(s.Monthly)]))}
+      <h2>Economic releases ahead</h2>${table(["Release", "Date", "Expected", "Last"], releases.map((m) => [esc(m.event), short(m.release_date), esc(m.expected), esc(m.actual)]))}
+      <h2>Recent filings from your companies</h2>${table(["Company", "Filing", "Filed"], (d.sec_filings || []).map((f) => [esc(f.Ticker), link(f.url, `${f.Form}, ${f.Type}`), short(f.Date)]))}`;
+  }
+
+  async function pageResearch() {
+    main.innerHTML = head("Research", "How each stock is doing, where the risk sits, and what the market is doing.") + '<div id="research-body"></div>';
+    await into($("#research-body"), async () => {
+      const d = await daily();
+      $("#research-body").innerHTML = `<p class="muted">Figures as of the ${short(new Date(d.generated_at).toLocaleDateString("en-CA"))} run.</p><div id="tabs"></div>`;
+      tabs($("#tabs"), ["Stocks", "Risk", "Factors", "Market"], {
+        Stocks: (box) => stocksPanel(d, box), Risk: (box) => riskPanel(d, box),
+        Factors: factorsPanel, Market: (box) => marketPanel(d, box),
+      });
+    });
+  }
+
+  // ── Strategy ────────────────────────────────────────────────────────────
+  const LIMITS = [
+    ["max_position_weight", "Most in any one stock", 10, 40, 25],
+    ["max_sector_weight", "Most in any one sector", 20, 70, 45],
+    ["min_position_weight", "Least worth holding", 0, 10, 2],
+    ["rebalance_threshold", "Ignore changes smaller than", 1, 10, 3],
+  ];
+
+  function pageStrategy() {
+    main.innerHTML = head("Strategy", "Try out a different mix of the stocks you own. Nothing here places a real trade, and none of it is advice.") + `
+      <ol class="steps">
+        <li><h2>Set your limits</h2><div class="body">
+          <div class="fields">${LIMITS.map(([id, label, lo, hi, v]) => `<label>${label}: <output id="o-${id}">${v}%</output><input type="range" id="${id}" min="${lo}" max="${hi}" value="${v}"></label>`).join("")}</div>
+          <div class="actions"><button type="button" class="primary" id="suggest">Suggest a mix</button></div></div></li>
+        <li id="step-mix" data-locked><h2>See the suggested mix</h2><div class="body" id="mix"></div></li>
+        <li id="step-test" data-locked><h2>Test the method on the past</h2><div class="body">
+          <p class="muted">This replays a simpler version of the scoring method on the stocks you own today, changing the mix every few weeks. It does <strong>not</strong> use your limits above (it always caps a stock at 22%), and because you already know these stocks did well enough to keep, the past will look kinder than it was.</p>
+          <div class="fields">
+            <label>How far back<select id="look"><option value="90">3 months</option><option value="180" selected>6 months</option><option value="365">1 year</option></select></label>
+            <label>Change the mix<select id="freq"><option value="5">Weekly</option><option value="21" selected>Monthly</option><option value="63">Quarterly</option></select></label>
+            <button type="button" class="primary" id="test">Run the test</button>
+          </div><div id="result"></div></div></li>
+        <li id="step-paper"><h2>Paper trade it</h2><div class="body" id="paper"></div></li>
+      </ol>`;
+
+    LIMITS.forEach(([id]) => ($("#" + id).oninput = (e) => ($("#o-" + id).textContent = e.target.value + "%")));
+
+    let trades = [];
+    $("#suggest").onclick = async (e) => {
+      const button = e.target, limits = Object.fromEntries(LIMITS.map(([id]) => [id, +$("#" + id).value / 100]));
+      button.disabled = true;
+      $("#step-mix").removeAttribute("data-locked");
+      await into($("#mix"), async () => {
+        const d = await api("/api/construction", "POST", limits);
+        if (d.status !== "Ready") throw new Error(d.message || "No suggestion is available right now.");
+        trades = d.trades || [];
+        const over = d.targets.filter((t) => t.target_weight_pct > limits.max_position_weight * 100 + 0.1).map((t) => t.ticker)
+          .concat((d.sector_targets || []).filter((s) => s.target_weight_pct > limits.max_sector_weight * 100 + 0.1).map((s) => s.sector));
+        $("#mix").innerHTML = `
+          ${over.length ? `<p class="note">These limits can’t all be met with the stocks you own: ${over.map(esc).join(", ")} still goes over.</p>` : ""}
+          <p class="muted">Higher-scoring, calmer stocks get more. Changing to this mix would move ${plain(d.summary.turnover_pct, 0)} of the portfolio.</p>
+          ${table(["Stock", "You have", "Suggested", "To get there"], d.targets.map((t) => {
+            const trade = trades.find((x) => x.ticker === t.ticker);
+            return [esc(t.ticker), plain(t.current_weight_pct), plain(t.target_weight_pct),
+              trade ? `${trade.trade_value >= 0 ? "Buy" : "Sell"} ${money(Math.abs(trade.trade_value))}` : "Leave it"];
+          }))}
+          <div class="actions">${trades.length ? '<button type="button" id="queue">Add these to paper trading</button>' : empty("Every difference is smaller than your threshold.")}</div>
+          <p class="msg" id="queue-msg" role="status"></p>`;
+        $("#step-test").removeAttribute("data-locked");
+        const queue = $("#queue");
+        if (queue) queue.onclick = async () => {
+          queue.disabled = true;
+          try {
+            const res = await api("/api/construction/save-recommendations", "POST", { trades });
+            say($("#queue-msg"), `Added ${res.saved} to step 4 for you to approve or reject.`);
+            paper();
+          } catch (err) {
+            queue.disabled = false;
+            say($("#queue-msg"), err.message, true);
+          }
+        };
+      }, "Working out a mix. This takes about 30 seconds…");
+      button.disabled = false;
+    };
+
+    $("#test").onclick = async (e) => {
+      const button = e.target;
+      button.disabled = true;
+      await into($("#result"), async () => {
+        const d = await api("/api/backtesting", "POST", { benchmark: "SPY", lookback_days: +$("#look").value, rebalance_frequency_days: +$("#freq").value, transaction_cost_bps: 10, initial_capital: 10000 });
+        if (d.status !== "Ready") throw new Error(d.message || "The test couldn’t run.");
+        const m = d.metrics, first = d.equity_curve[0];
+        const rows = d.equity_curve.map((p) => ({ date: p.date, method: (p.strategy_value / first.strategy_value - 1) * 100, spy: (p.benchmark_value / first.benchmark_value - 1) * 100 }));
+        $("#result").innerHTML = `
+          <p class="sub">In this replay the method returned ${colored(m.strategy_total_return_pct)} and the S&amp;P 500 ${colored(m.benchmark_total_return_pct)}. Its worst fall was ${plain(-m.max_drawdown_pct)}, against ${plain(-m.benchmark_max_drawdown_pct)} for the S&amp;P.</p>
+          <div class="chart" id="bt-chart"></div>`;
+        lineChart($("#bt-chart"), rows, [{ key: "method", label: "Method", color: "var(--you)", width: 2.5 }, SPY_LINE], { range: "1Y" });
+      }, "Replaying the past…");
+      button.disabled = false;
+    };
+
+    paper();
+  }
+
+  function paper() {
+    const box = $("#paper");
+    return into(box, async () => {
+      const [summary, pending, ledger] = await Promise.all([
+        api("/api/execution/summary"), api("/api/execution/recommendations?status=Pending"), api("/api/execution/ledger")]);
+      box.innerHTML = `
+        <p class="muted">A practice ledger. Approving records a pretend trade so you can see later how it would have gone.</p>
+        <div class="fields"><label>Pretend cash balance<input type="number" id="cash" step="any" value="${summary.cash_balance}"></label><button type="button" id="save-cash">Update balance</button></div>
+        <h3>Waiting for you</h3>
+        ${pending.length ? table(["Stock", "Trade", "Price to record", "Decision"], pending.map((r) => [
+          esc(r.ticker), `${esc(r.action)} ${money(Math.abs(r.trade_value))}`,
+          `<input type="number" step="any" data-price="${r.id}" aria-label="Price for ${esc(r.ticker)}" placeholder="optional">`,
+          `<button type="button" data-decide="approve" data-id="${r.id}">Approve</button> <button type="button" data-decide="reject" data-id="${r.id}">Reject</button>`]))
+          : empty("Nothing waiting. Add a suggested mix from step 2.")}
+        <p class="msg" id="paper-msg" role="status"></p>
+        <h3>Pretend trades so far</h3>
+        ${ledger.length ? table(["When", "Stock", "Trade", "Price"], ledger.map((t) => [esc(String(t.executed_at).slice(0, 10)), esc(t.ticker), `${esc(t.action)} ${money(Math.abs(t.trade_value))}`, t.simulated_price == null ? "n/a" : money(t.simulated_price)])) : empty("None yet.")}`;
+      const act = async (button, work) => {
+        button.disabled = true;
+        try { await work(); paper(); } catch (err) { button.disabled = false; say($("#paper-msg"), err.message, true); }
+      };
+      $("#save-cash").onclick = (e) => act(e.target, () => api("/api/execution/cash", "POST", { value: +$("#cash").value || 0 }));
+      $$("[data-decide]", box).forEach((b) => (b.onclick = () => act(b, () => api(`/api/execution/recommendations/${b.dataset.id}/${b.dataset.decide}`, "POST",
+        { note: "", simulated_price: parseFloat($(`[data-price="${b.dataset.id}"]`, box).value) || null }))));
+    }, "Loading the practice ledger…");
+  }
+
+  // ── Daily run ───────────────────────────────────────────────────────────
+  async function pageRun() {
+    main.innerHTML = head("Daily run", "Your Mac builds the dashboard and sends the email at 4:30 PM.") + '<div id="status"></div><div id="today"></div>';
+    into($("#status"), async () => {
+      const { last_run: run, dashboard_url: url } = await api("/api/newsletter/status");
+      if (!run) { $("#status").innerHTML = empty("No run has been recorded yet."); return; }
+      const mark = (v) => (v == null ? '<span class="muted">Skipped</span>' : v ? '<span class="up">Done</span>' : '<span class="down">Failed</span>');
+      const failed = [run.generate_ok, run.send_ok, run.deploy_ok].includes(false);
+      $("#status").innerHTML = `
+        <h2>${failed ? "The last run had a problem" : "The last run worked"}</h2>
+        <p class="muted">${new Date(run.recorded_at).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" })}</p>
+        <dl class="stats"><div><dt>Built</dt><dd>${mark(run.generate_ok)}</dd></div><div><dt>Dashboard published</dt><dd>${mark(run.deploy_ok)}</dd></div><div><dt>Email sent</dt><dd>${mark(run.send_ok)}</dd></div></dl>
+        ${run.error ? `<p class="note">${esc(run.error)}</p>` : ""}
+        <p>${link(url, "Open the published dashboard")}</p>`;
+    }, "Checking the last run. The server can take a minute to wake…");
+    into($("#today"), async () => {
+      const d = await daily();
+      const alerts = (d.alerts || []).filter((a) => a.type !== "Regime Shift");
+      $("#today").innerHTML = `<h2>Alerts from the latest run</h2>
+        ${alerts.length ? `<ul class="list">${alerts.map((a) => `<li><strong>${esc(a.ticker)}</strong> ${esc(a.detail)}</li>`).join("")}</ul>` : empty("No alerts.")}
+        <h2>Why there’s no send button</h2>
+        <p class="sub">Sending from the web could email you twice, and it would mean copying your passwords onto a public server.</p>`;
+    });
+  }
+
+  // ── Shell ───────────────────────────────────────────────────────────────
+  const PAGES = { holdings: pageHoldings, research: pageResearch, strategy: pageStrategy, run: pageRun };
+
+  function go(focus) {
+    const id = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : "holdings";
+    $$(".nav-bar nav a", document).forEach((a) => (a.hash === "#" + id ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current")));
+    document.title = `${$(`.nav-bar nav a[href="#${id}"]`, document).textContent}, Control Center`;
+    // Each page uses its own ids, so a slow reply for the last page has nowhere to draw.
+    main.innerHTML = "";
+    PAGES[id]();
+    if (focus) main.focus();
+  }
+
+  const button = document.getElementById("theme");
+  const setTheme = (t) => { document.documentElement.dataset.theme = t; button.setAttribute("aria-pressed", String(t === "dark")); };
+  let saved = null;
+  try { saved = localStorage.getItem("pi-theme"); } catch (e) { /* private window */ }
+  setTheme(saved || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  button.onclick = () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    try { localStorage.setItem("pi-theme", next); } catch (e) { /* private window */ }
+  };
+
+  window.addEventListener("hashchange", () => go(true));
+  go(false);
 })();

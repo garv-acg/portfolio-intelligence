@@ -20,6 +20,7 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from server.auth import require_password
 from server.routers import (
     alerts,
     analytics,
@@ -35,15 +36,9 @@ from server.routers import (
 
 app = FastAPI(title="Portfolio Control Center API")
 
-# A shared-secret X-API-Key header was tried here as defense in depth against
-# someone hitting the raw Render URL directly (CORS alone doesn't stop that).
-# Dropped: baking that secret into the public webapp/ frontend (needed for it
-# to actually send the header) is exactly the kind of "write a credential into
-# a file that gets deployed publicly" action worth a human's eyes, not an
-# agent's unilateral call — and the real access boundary was already Netlify's
-# account-wide SSO gating who can load the frontend at all (see CLAUDE.md), so
-# the extra layer wasn't worth that friction. CORS below is the only
-# remaining restriction on which origins a browser can call this API from.
+# Added before CORS so that CORS wraps it, and a refusal still reaches the browser
+# with the headers that let the page read it.
+app.middleware("http")(require_password)
 
 _allowed_origins = [
     o.strip() for o in os.environ.get(

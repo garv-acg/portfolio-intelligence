@@ -178,21 +178,14 @@ fires in the daily email).
 
 ## Auth
 
-Netlify's **account-wide SSO/visitor-access is on** for this Personal
-account (same as the Daily Brief dashboard — see `CLAUDE.md`), so the
-frontend itself requires your Netlify login to view at all — and since
-Control Center is now served under that same dashboard site (merged
-2026-11-14), there's exactly one login covering both instead of two. The raw
-Render API URL is a separate public endpoint that CORS alone doesn't protect
-from a direct `curl`/script — a shared-secret `X-API-Key` header was built
-and tested as defense in depth against exactly that, then **removed before
-shipping**: wiring it up means baking that secret into the public frontend
-source, and that's a credential-handling action that deserved a real
-decision rather than me just doing it — and since Netlify's SSO was already
-the actual boundary, the extra layer wasn't worth the friction.
-`server/main.py` has no auth check at all now; CORS (now restricted to
-`https://portfolio-intelligence-brief.netlify.app`, the merged origin) is
-the only origin restriction.
+Two separate locks. Netlify's visitor password protects the pages. The API on
+Render has its own password (`server/auth.py`): every route except
+`/api/health` needs `Authorization: Bearer <API_PASSWORD>`. Set `API_PASSWORD`
+in the Render service's environment. On Render, the API refuses everything
+until it is set. The Control Center asks for the password once and keeps it in
+that browser; it is never written into the published files. Locally, leave
+`API_PASSWORD` unset to skip the check. To change it, edit the value in Render
+and enter the new one in the browser when asked.
 
 ## Everything below is done and live
 
