@@ -11,7 +11,7 @@ overnight_runner.py → main.py → generate_hybrid_newsletter.py → send_newsl
                      → netlify deploy --prod --dir=site   (dashboard)
 ```
 
-- `overnight_runner.py` — orchestrator. Waits for network, runs generation,
+- `overnight_runner.py` — orchestrator. Skips before 4 PM ET (unless --force), waits for network (retrying until midnight), runs generation,
   deploys the dashboard to Netlify, then sends the email, logs every step to
   `logs/overnight_runs.log`, writes one `logs/send_status.jsonl` line per
   run, and alerts on failure via Resend (falling back to a local macOS

@@ -11,6 +11,7 @@ import time
 from datetime import date, datetime, timezone
 from email.mime.text import MIMEText
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -26,9 +27,17 @@ STATUS_FILE  = LOG_DIR / "send_status.jsonl"
 HTML_OUT     = PROJECT_ROOT / "output" / "latest_newsletter.html"
 DASHBOARD_DATA = PROJECT_ROOT / "site" / "data" / "latest.json"
 
-# How long to wait for network before giving up (seconds)
-NETWORK_WAIT_SECS = 120
-NETWORK_RETRY_INTERVAL = 5
+# Check every few seconds at first, then every few minutes until midnight (local).
+# One process does all the waiting, so the brief is still sent at most once.
+NETWORK_QUICK_WAIT_SECS = 120
+NETWORK_QUICK_INTERVAL = 5
+NETWORK_SLOW_INTERVAL = 300
+
+
+def market_has_closed(now: datetime | None = None) -> bool:
+    """True from 4 PM New York time, so a catch-up run after sleep can't send a morning brief."""
+    ny = ZoneInfo("America/New_York")
+    return (now.astimezone(ny) if now else datetime.now(ny)).hour >= 16
 
 
 def write_log(message: str) -> None:
@@ -40,22 +49,28 @@ def write_log(message: str) -> None:
         f.write(line + "\n")
 
 
-def wait_for_network(timeout: int = NETWORK_WAIT_SECS) -> bool:
-    """Block until DNS resolves or timeout. Returns True if network is up."""
-    deadline = time.monotonic() + timeout
-    attempt = 0
-    while time.monotonic() < deadline:
+def wait_for_network() -> bool:
+    """Block until DNS resolves or the local day ends. Returns True if network is up."""
+    start_day = date.today()
+    # Wall clock, not monotonic: time the Mac spends asleep has to count.
+    started = time.time()
+    waiting = False
+    slow = False
+    while date.today() == start_day:
         try:
             socket.getaddrinfo("smtp.gmail.com", 465, proto=socket.IPPROTO_TCP)
-            if attempt > 0:
-                write_log(f"NETWORK | Ready after {attempt * NETWORK_RETRY_INTERVAL}s wait")
+            if waiting:
+                write_log(f"NETWORK | Ready after {int(time.time() - started)}s wait")
             return True
         except OSError:
-            if attempt == 0:
-                write_log(f"NETWORK | Not ready yet — will retry every {NETWORK_RETRY_INTERVAL}s for up to {timeout}s")
-            attempt += 1
-            time.sleep(NETWORK_RETRY_INTERVAL)
-    write_log(f"NETWORK | Timed out after {timeout}s — no network connectivity")
+            if not waiting:
+                write_log(f"NETWORK | Not ready yet — will retry every {NETWORK_QUICK_INTERVAL}s")
+                waiting = True
+            if not slow and time.time() - started >= NETWORK_QUICK_WAIT_SECS:
+                write_log(f"NETWORK | Still down — retrying every {NETWORK_SLOW_INTERVAL}s until midnight")
+                slow = True
+            time.sleep(NETWORK_SLOW_INTERVAL if slow else NETWORK_QUICK_INTERVAL)
+    write_log("NETWORK | Day ended with no network connectivity")
     return False
 
 
@@ -79,12 +94,9 @@ def run_step(name: str, command: list[str], timeout_secs: int = 600) -> tuple[bo
     return result.returncode == 0, output.strip()
 
 
-def newsletter_was_generated_today() -> bool:
-    """Return True if output/latest_newsletter.html was written today (UTC)."""
-    if not HTML_OUT.exists():
-        return False
-    mtime = datetime.fromtimestamp(HTML_OUT.stat().st_mtime, tz=timezone.utc)
-    return mtime.date() == datetime.now(timezone.utc).date()
+def newsletter_was_generated_since(started: float) -> bool:
+    """Return True if output/latest_newsletter.html was written after `started`."""
+    return HTML_OUT.exists() and HTML_OUT.stat().st_mtime >= started
 
 
 def write_status(
@@ -199,6 +211,7 @@ def main() -> None:
     parser.add_argument("--skip-email",  action="store_true", help="Generate but do not send.")
     parser.add_argument("--skip-deploy", action="store_true", help="Generate but do not deploy the dashboard to Netlify.")
     parser.add_argument("--dry-run",     action="store_true", help="Show steps without running.")
+    parser.add_argument("--force",       action="store_true", help="Send even before the market close.")
     args = parser.parse_args()
 
     python = sys.executable
@@ -221,6 +234,10 @@ def main() -> None:
         write_log("OVERNIGHT WORKFLOW DRY RUN COMPLETE")
         return
 
+    if not (args.skip_email or args.force or market_has_closed()):
+        write_log("OVERNIGHT WORKFLOW SKIPPED — before the 4 PM ET market close")
+        return
+
     # Wait for network before doing anything that touches the internet
     if not wait_for_network():
         write_log("OVERNIGHT WORKFLOW ABORTED — no network")
@@ -232,15 +249,16 @@ def main() -> None:
     deploy_ok: bool | None = None
 
     for name, command in steps:
+        step_started = time.time()
         ok, output = run_step(name, command)
 
-        # After generation, verify the output file was actually updated today.
+        # After generation, verify this run actually wrote the output file.
         # If main.py exited 0 but didn't write a fresh file, treat it as failure.
         if ok and name == "Generate newsletter":
-            if not newsletter_was_generated_today():
+            if not newsletter_was_generated_since(step_started - 1):
                 write_log(
                     "FAIL | Generate newsletter | exit=0 but latest_newsletter.html "
-                    "was NOT updated today — pipeline may have silently failed"
+                    "was NOT updated by this run — pipeline may have silently failed"
                 )
                 ok = False
                 output += "\n[overnight_runner] File freshness check failed."
