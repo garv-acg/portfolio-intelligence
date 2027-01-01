@@ -1,418 +1,92 @@
-/* ──────────────────────────────────────────────────────────────────────────
-   Portfolio Intelligence — design tokens
-   Palette: validated default from the dataviz skill (categorical order is
-   the CVD-safety mechanism — do not reorder). Status colors are fixed and
-   reserved; never reused for series identity.
-   ────────────────────────────────────────────────────────────────────────── */
+/* One column: what happened, why, and what to watch. */
 :root {
-  color-scheme: light;
-
-  --page:            #f9f9f7;
-  --surface:         #fcfcfb;
-  --surface-raised:  #ffffff;
-  --border:           rgba(11,11,11,0.10);
-  --border-strong:    rgba(11,11,11,0.16);
-
-  --text-primary:    #0b0b0b;
-  --text-secondary:  #52514e;
-  --text-muted:      #898781;
-
-  --accent:          #2a78d6;   /* categorical slot 1 / sequential hue */
-  --accent-wash:     rgba(42,120,214,0.08);
-  --accent-ring:     rgba(42,120,214,0.35);
-
-  --good:            #0ca30c;
-  --warning:         #fab219;
-  --serious:         #ec835a;
-  --critical:        #d03b3b;
-  --good-text:       #006300;
-
-  --grid:            #e1e0d9;
-  --baseline:        #c3c2b7;
-
-  --radius-card:     14px;
-  --radius-pill:     999px;
-  --shadow-card:      0 1px 2px rgba(11,11,11,0.04), 0 8px 24px -16px rgba(11,11,11,0.10);
-  --shadow-card-hover: 0 2px 4px rgba(11,11,11,0.06), 0 16px 32px -16px rgba(11,11,11,0.22);
-
-  /* Entrance choreography: clean & confident for reveals/bars (matches the
-     dividend/stock-list reference), a snappier pop reserved for hover only. */
-  --ease-out-strong: cubic-bezier(0.22, 1, 0.36, 1);
-  --ease-pop:         cubic-bezier(0.34, 1.56, 0.64, 1);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --page:            #0d0d0d;
-    --surface:         #1a1a19;
-    --surface-raised:  #202020;
-    --border:           rgba(255,255,255,0.10);
-    --border-strong:    rgba(255,255,255,0.16);
-
-    --text-primary:    #f0efec;
-    --text-secondary:  #c3c2b7;
-    --text-muted:      #898781;
-
-    --accent:          #3987e5;
-    --accent-wash:     rgba(57,135,229,0.12);
-    --accent-ring:     rgba(57,135,229,0.4);
-
-    --good:            #0ca30c;
-    --warning:         #fab219;
-    --serious:         #ec835a;
-    --critical:        #e66767;
-    --good-text:       #0ca30c;
-
-    --grid:            #2c2c2a;
-    --baseline:        #383835;
-    --shadow-card:      0 1px 2px rgba(0,0,0,0.3), 0 8px 24px -16px rgba(0,0,0,0.6);
-    --shadow-card-hover: 0 2px 4px rgba(0,0,0,0.4), 0 20px 40px -16px rgba(0,0,0,0.7);
-  }
+  --bg: #fff; --ink: #14171c; --soft: #3d434e; --muted: #5b626e; --rule: #e4e6ea;
+  --up: #0a6b47; --down: #b3261e; --you: #14171c; --spy: #3a66c4;
+  --serif: Charter, "Iowan Old Style", "Source Serif 4", Georgia, serif;
+  --sans: "Avenir Next", Avenir, "Segoe UI", system-ui, sans-serif;
 }
 :root[data-theme="dark"] {
-  color-scheme: dark;
-  --page:            #0d0d0d;
-  --surface:         #1a1a19;
-  --surface-raised:  #202020;
-  --border:           rgba(255,255,255,0.10);
-  --border-strong:    rgba(255,255,255,0.16);
-  --text-primary:    #f0efec;
-  --text-secondary:  #c3c2b7;
-  --text-muted:      #898781;
-  --accent:          #3987e5;
-  --accent-wash:     rgba(57,135,229,0.12);
-  --accent-ring:     rgba(57,135,229,0.4);
-  --good:            #0ca30c;
-  --warning:         #fab219;
-  --serious:         #ec835a;
-  --critical:        #e66767;
-  --good-text:       #0ca30c;
-  --grid:            #2c2c2a;
-  --baseline:        #383835;
-  --shadow-card:      0 1px 2px rgba(0,0,0,0.3), 0 8px 24px -16px rgba(0,0,0,0.6);
-  --shadow-card-hover: 0 2px 4px rgba(0,0,0,0.4), 0 20px 40px -16px rgba(0,0,0,0.7);
+  --bg: #15171b; --ink: #eef0f3; --soft: #c6cad1; --muted: #9aa1ac; --rule: #2d313a;
+  --up: #55c596; --down: #f08a80; --you: #eef0f3; --spy: #7fa2f0;
 }
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 17px/1.55 var(--serif); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+main { max-width: 680px; margin: 0 auto; padding: 24px 22px 80px; }
+a { color: inherit; text-underline-offset: 3px; }
+ul { list-style: none; padding: 0; }
+button { font: 14px var(--sans); color: var(--ink); background: none; border: 1px solid var(--rule); border-radius: 6px; min-height: 36px; padding: 0 12px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed="true"] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+a:focus-visible, button:focus-visible, summary:focus-visible, .plot:focus-visible { outline: 3px solid var(--spy); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.up { color: var(--up); } .down { color: var(--down); }
+.muted { color: var(--muted); }
 
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
-body {
-  background: var(--page);
-  color: var(--text-primary);
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  -webkit-font-smoothing: antialiased;
+.top { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; font: 14px var(--sans); color: var(--muted); }
+.top nav { display: flex; gap: 8px; align-items: center; }
+.top nav a { margin-right: 6px; }
+.stale { margin-top: 20px; border: 1px solid var(--down); border-radius: 6px; padding: 10px 14px; font: 15px var(--sans); }
+
+h1 { font-size: clamp(34px, 7vw, 54px); line-height: 1.08; letter-spacing: -.015em; margin: 48px 0 16px; text-wrap: balance; }
+.lede { font-size: 21px; color: var(--soft); }
+h2 { font-size: 22px; margin: 56px 0 14px; }
+
+.chart { margin-top: 40px; font-family: var(--sans); }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 28px; align-items: flex-end; }
+.legend b { display: block; font-size: 28px; line-height: 1.2; }
+.legend span { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+.legend i { width: 18px; height: 3px; background: var(--you); }
+.legend .bench i { background: var(--spy); }
+.ranges { margin-left: auto; display: flex; gap: 6px; }
+.plot { position: relative; margin-top: 16px; height: 240px; touch-action: pan-y; }
+.plot svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.plot path { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.plot line { vector-effect: non-scaling-stroke; }
+.zero { stroke: var(--muted); stroke-dasharray: 3 4; }
+.cursor { stroke: var(--muted); }
+.axis { display: flex; justify-content: space-between; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.readout { min-height: 22px; margin-top: 6px; font-size: 14px; color: var(--muted); }
+
+.periods { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 32px; border-block: 2px solid var(--ink); padding: 16px 0; font-family: var(--sans); }
+.periods dt { font-size: 14px; color: var(--muted); }
+.periods dd { font-size: 26px; font-weight: 600; }
+.periods dd.vs { font-size: 13px; font-weight: 400; color: var(--muted); }
+
+table { width: 100%; border-collapse: collapse; font: 15px var(--sans); }
+th { text-align: left; }
+td { padding: 9px 0 9px 12px; text-align: right; white-space: nowrap; }
+.moves th { width: 64px; }
+.moves td:last-child { width: 52px; color: var(--muted); }
+.moves td.bar { width: 100%; position: relative; }
+.bar::before { content: ""; position: absolute; left: calc(50% + 6px); top: 0; bottom: 0; border-left: 1px solid var(--rule); }
+.bar span { position: absolute; top: 11px; bottom: 11px; width: var(--w); background: currentColor; border-radius: 2px; }
+.bar .down { right: calc(50% - 6px); } .bar .up { left: calc(50% + 6px); }
+.scroll { overflow-x: auto; }
+.data th, .data td { border-bottom: 1px solid var(--rule); padding-block: 10px; }
+.data thead th { font-weight: 500; font-size: 13px; color: var(--muted); text-align: right; }
+.data thead th:first-child { text-align: left; }
+.data small { display: block; color: var(--muted); }
+
+.list li { padding: 10px 0; border-bottom: 1px solid var(--rule); }
+.dates li { display: flex; gap: 20px; font: 15px var(--sans); }
+.dates time { flex: 0 0 56px; color: var(--muted); }
+.dates small { display: block; color: var(--muted); }
+
+details { border-bottom: 1px solid var(--rule); }
+details:first-of-type { border-top: 1px solid var(--rule); }
+summary { cursor: pointer; padding: 14px 0; font: 600 16px var(--sans); }
+details > div { padding-bottom: 20px; }
+h3 { font: 600 15px var(--sans); margin: 16px 0 4px; }
+footer { margin-top: 56px; font: 14px var(--sans); color: var(--muted); }
+.loading { padding-top: 60px; color: var(--muted); }
+
+@media (max-width: 480px) {
+  .ranges { margin-left: 0; width: 100%; }
+  .plot { height: 200px; }
+  .periods dd { font-size: 22px; }
 }
-
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
-
-.shell {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 20px 20px 64px;
+@media (prefers-reduced-motion: no-preference) {
+  details[open] > div { animation: open 180ms ease-out; }
+  @keyframes open { from { opacity: 0; } }
 }
-
-/* ── Top bar ─────────────────────────────────────────────────────────── */
-.topbar {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 4px 2px 20px;
-  flex-wrap: wrap;
-}
-.topbar .brand { display: flex; align-items: baseline; gap: 10px; }
-.topbar .brand .mark {
-  font-weight: 700; font-size: 15px; letter-spacing: -0.01em;
-}
-.topbar .brand .tag {
-  font-size: 12px; color: var(--text-muted);
-}
-.topbar .meta {
-  display: flex; align-items: center; gap: 14px;
-  font-size: 12px; color: var(--text-muted);
-}
-.theme-toggle {
-  display: inline-block;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text-secondary);
-  border-radius: var(--radius-pill);
-  padding: 6px 12px;
-  font-size: 12px;
-  cursor: pointer;
-  font-family: inherit;
-  text-decoration: none;
-}
-.theme-toggle:hover { border-color: var(--accent); color: var(--accent); }
-
-/* ── Privacy (hide $ account value) ─────────────────────────────────── */
-.privacy-sensitive { filter: blur(7px); transition: filter 150ms ease; }
-body.reveal-value .privacy-sensitive { filter: none; }
-#privacy-toggle[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
-
-/* ── Hero row ────────────────────────────────────────────────────────── */
-.hero {
-  display: grid;
-  grid-template-columns: minmax(240px, 1.1fr) repeat(4, 1fr);
-  gap: 12px;
-  margin-bottom: 14px;
-}
-@media (max-width: 920px) {
-  .hero { grid-template-columns: 1fr 1fr; }
-}
-.card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-card);
-  box-shadow: var(--shadow-card);
-  padding: 18px 20px;
-  min-width: 0;
-}
-
-/* ── Hover pop — every card is a touchable surface ───────────────────── */
-@media (hover: hover) and (pointer: fine) {
-  .card { transition: transform 180ms var(--ease-pop), box-shadow 180ms ease; }
-  .card:hover { transform: translateY(-3px) scale(1.015); box-shadow: var(--shadow-card-hover); }
-}
-
-/* ── Scroll-reveal entrance (JS: site/app.js initScrollReveal/revealCard) ─
-   Every card except Headline/Executive Summary reveals on scroll, each
-   content type in its own native motion: cards cascade, bars grow from
-   their own left edge, SVG lines draw themselves (see .path-draw below). */
-.card.reveal { opacity: 0; transform: translateY(18px); transition: opacity 550ms var(--ease-out-strong), transform 550ms var(--ease-out-strong); }
-.card.reveal.in-view { opacity: 1; transform: translateY(0); }
-/* Once revealed, hand `transform`'s transition back to the hover-pop timing
-   above — otherwise `.card.reveal`'s higher specificity wins forever and
-   every hover plays the slow 550ms entrance curve instead of the 180ms pop. */
-@media (hover: hover) and (pointer: fine) {
-  .card.reveal.in-view { transition: opacity 550ms var(--ease-out-strong), transform 180ms var(--ease-pop), box-shadow 180ms ease; }
-}
-
-.card.reveal .bar-fill,
-.card.reveal .meter-fill { transform: scaleX(0); transform-origin: left; transition: transform 650ms var(--ease-out-strong); }
-.card.reveal.in-view .bar-fill,
-.card.reveal.in-view .meter-fill { transform: scaleX(1); }
-/* ":nth-child(N of S)" counts only among siblings matching S — every one of
-   these cards has an <h2> title before the first row, which threw off a
-   plain :nth-child(N) by one (and scrambled Analyst's two interleaved
-   .list-row groups entirely). */
-.card.reveal .bar-row:nth-child(1 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(1 of .meter-row) .meter-fill { transition-delay: 0ms; }
-.card.reveal .bar-row:nth-child(2 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(2 of .meter-row) .meter-fill { transition-delay: 70ms; }
-.card.reveal .bar-row:nth-child(3 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(3 of .meter-row) .meter-fill { transition-delay: 140ms; }
-.card.reveal .bar-row:nth-child(4 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(4 of .meter-row) .meter-fill { transition-delay: 210ms; }
-.card.reveal .bar-row:nth-child(5 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(5 of .meter-row) .meter-fill { transition-delay: 280ms; }
-.card.reveal .bar-row:nth-child(6 of .bar-row) .bar-fill, .card.reveal .meter-row:nth-child(6 of .meter-row) .meter-fill { transition-delay: 350ms; }
-
-/* Rows cascade in after their card, staggered — the "portfolio/dividends
-   coming in" look. Capped at ~10 explicit rows; longer lists just share the
-   last delay, which reads fine since they're also scrolling past. */
-.card.reveal .list-row, .card.reveal .news-row, .card.reveal .alert-row, .card.reveal tbody tr {
-  opacity: 0; transform: translateY(10px);
-  transition: opacity 420ms var(--ease-out-strong), transform 420ms var(--ease-out-strong);
-}
-.card.reveal.in-view .list-row, .card.reveal.in-view .news-row, .card.reveal.in-view .alert-row, .card.reveal.in-view tbody tr {
-  opacity: 1; transform: translateY(0);
-}
-.card.reveal .list-row:nth-child(1 of .list-row), .card.reveal .news-row:nth-child(1 of .news-row), .card.reveal .alert-row:nth-child(1 of .alert-row), .card.reveal tbody tr:nth-child(1) { transition-delay: 0ms; }
-.card.reveal .list-row:nth-child(2 of .list-row), .card.reveal .news-row:nth-child(2 of .news-row), .card.reveal .alert-row:nth-child(2 of .alert-row), .card.reveal tbody tr:nth-child(2) { transition-delay: 45ms; }
-.card.reveal .list-row:nth-child(3 of .list-row), .card.reveal .news-row:nth-child(3 of .news-row), .card.reveal .alert-row:nth-child(3 of .alert-row), .card.reveal tbody tr:nth-child(3) { transition-delay: 90ms; }
-.card.reveal .list-row:nth-child(4 of .list-row), .card.reveal .news-row:nth-child(4 of .news-row), .card.reveal .alert-row:nth-child(4 of .alert-row), .card.reveal tbody tr:nth-child(4) { transition-delay: 135ms; }
-.card.reveal .list-row:nth-child(5 of .list-row), .card.reveal .news-row:nth-child(5 of .news-row), .card.reveal .alert-row:nth-child(5 of .alert-row), .card.reveal tbody tr:nth-child(5) { transition-delay: 180ms; }
-.card.reveal .list-row:nth-child(6 of .list-row), .card.reveal .news-row:nth-child(6 of .news-row), .card.reveal .alert-row:nth-child(6 of .alert-row), .card.reveal tbody tr:nth-child(6) { transition-delay: 225ms; }
-.card.reveal .list-row:nth-child(7 of .list-row), .card.reveal .news-row:nth-child(7 of .news-row), .card.reveal .alert-row:nth-child(7 of .alert-row), .card.reveal tbody tr:nth-child(7) { transition-delay: 270ms; }
-.card.reveal .list-row:nth-child(n+8 of .list-row), .card.reveal .news-row:nth-child(n+8 of .news-row), .card.reveal .alert-row:nth-child(n+8 of .alert-row), .card.reveal tbody tr:nth-child(n+8) { transition-delay: 315ms; }
-
-/* SVG lines that draw themselves in (main trend chart + holdings sparklines).
-   JS measures the real path length and sets dasharray/offset (armPathDraw);
-   CSS only owns the transition that reveals it. */
-.path-draw { transition: stroke-dashoffset 700ms var(--ease-out-strong); }
-.path-draw.in-view { stroke-dashoffset: 0 !important; }
-.trend-fill.reveal-fade { opacity: 0; transition: opacity 400ms var(--ease-out-strong) 350ms; }
-.card.reveal.in-view .trend-fill.reveal-fade { opacity: 0.10; }
-
-@media (prefers-reduced-motion: reduce) {
-  .card, .card.reveal { opacity: 1 !important; transform: none !important; transition: box-shadow 150ms ease !important; }
-  /* Reduced motion means fewer/gentler, not zero — keep a transform-free
-     shadow cue on hover rather than removing the affordance altogether. */
-  .card:hover { transform: none !important; box-shadow: var(--shadow-card-hover) !important; }
-  .card.reveal .bar-fill, .card.reveal .meter-fill,
-  .card.reveal .list-row, .card.reveal .news-row, .card.reveal .alert-row, .card.reveal tbody tr {
-    opacity: 1 !important; transform: none !important; transition: none !important;
-  }
-  .path-draw { stroke-dashoffset: 0 !important; transition: none !important; }
-  .trend-fill.reveal-fade { opacity: 0.10 !important; transition: none !important; }
-}
-
-.hero-figure .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
-.hero-figure .value { font-size: 40px; font-weight: 700; line-height: 1.1; margin-top: 6px; letter-spacing: -0.015em; }
-.hero-figure .sub { font-size: 13px; color: var(--text-secondary); margin-top: 6px; }
-
-.stat-tile .label { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); }
-.stat-tile .value { font-size: 22px; font-weight: 700; margin-top: 8px; letter-spacing: -0.01em; }
-.stat-tile .delta { font-size: 12px; margin-top: 5px; display: flex; align-items: center; gap: 4px; }
-.stat-tile .vs { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
-
-.up   { color: var(--good-text); }
-.down { color: var(--critical); }
-.flat { color: var(--text-secondary); }
-
-/* ── Layout grid ─────────────────────────────────────────────────────── */
-.layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 340px;
-  gap: 14px;
-  align-items: start;
-}
-@media (max-width: 920px) {
-  .layout { grid-template-columns: minmax(0, 1fr); }
-}
-.col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-
-.card h2 {
-  margin: 0 0 14px;
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .08em;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.card h2 .count { font-weight: 600; color: var(--text-muted); text-transform: none; letter-spacing: 0; font-size: 11px; }
-
-.muted { color: var(--text-muted); }
-.small { font-size: 12px; }
-
-.exec-summary p { font-size: 14px; line-height: 1.65; color: var(--text-secondary); margin: 0; }
-.exec-summary .c-up { color: var(--good-text); font-weight: 600; }
-.exec-summary .c-dn { color: var(--critical); font-weight: 600; }
-.exec-summary .c-am { color: var(--warning); font-weight: 600; }
-
-.headline-card .headline-title { font-size: 15px; font-weight: 600; line-height: 1.4; }
-.headline-card .headline-meta { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
-
-/* ── Tables ──────────────────────────────────────────────────────────── */
-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-th {
-  text-align: left; font-size: 10px; font-weight: 700; text-transform: uppercase;
-  letter-spacing: .06em; color: var(--text-muted);
-  border-bottom: 1px solid var(--border); padding: 0 8px 8px 0; white-space: nowrap;
-}
-th.num, td.num { text-align: right; }
-td { padding: 9px 8px 9px 0; border-bottom: 1px solid var(--border); vertical-align: middle; color: var(--text-secondary); }
-tr:last-child td { border-bottom: none; }
-.tnum { font-variant-numeric: tabular-nums; }
-.ticker { font-weight: 700; color: var(--text-primary); }
-.sector-tag { font-size: 10px; color: var(--text-muted); }
-
-.pill {
-  display: inline-flex; align-items: center; gap: 3px;
-  padding: 2px 8px; border-radius: var(--radius-pill);
-  font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
-  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
-  color: var(--text-secondary);
-}
-.pill.up   { background: color-mix(in srgb, var(--good) 14%, transparent);     color: var(--good-text); }
-.pill.down { background: color-mix(in srgb, var(--critical) 14%, transparent); color: var(--critical); }
-
-/* ── Sparkline / trend chart ────────────────────────────────────────── */
-.spark { display: block; }
-.spark .line { fill: none; stroke-width: 1.6; }
-.spark .fill { opacity: 0.10; }
-.trend-wrap { position: relative; min-width: 0; }
-.trend-wrap svg { display: block; width: 100%; min-width: 0; }
-.trend-tooltip {
-  position: absolute; pointer-events: none; opacity: 0;
-  transition: opacity 80ms ease;
-  background: var(--surface-raised); border: 1px solid var(--border-strong);
-  border-radius: 8px; padding: 6px 10px; font-size: 12px;
-  box-shadow: var(--shadow-card); white-space: nowrap; transform: translate(-50%, -110%);
-}
-.trend-crosshair { stroke: var(--baseline); stroke-width: 1; }
-.chip-toggle {
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--text-secondary);
-  border-radius: var(--radius-pill);
-  padding: 4px 11px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: 0;
-  cursor: pointer;
-  font-family: inherit;
-  white-space: nowrap;
-}
-.chip-toggle:hover { border-color: var(--accent); color: var(--accent); }
-.chip-toggle[aria-pressed="true"] {
-  background: var(--accent-wash); border-color: var(--accent); color: var(--accent);
-}
-.trend-legend { display: flex; gap: 16px; font-size: 11px; color: var(--text-muted); margin-bottom: 8px; }
-.trend-legend span { display: flex; align-items: center; gap: 5px; }
-.trend-legend i { width: 14px; height: 2px; border-radius: 2px; display: inline-block; background: var(--accent); }
-.trend-legend i.dashed { background: repeating-linear-gradient(to right, var(--text-muted) 0 4px, transparent 4px 7px); }
-
-/* ── Ranked bars (sector exposure) ──────────────────────────────────── */
-.bar-row { display: grid; grid-template-columns: 140px 1fr 52px; gap: 10px; align-items: center; margin: 9px 0; }
-.bar-row .name { font-size: 12px; color: var(--text-secondary); }
-.bar-track { height: 6px; background: color-mix(in srgb, var(--accent) 14%, transparent); border-radius: var(--radius-pill); overflow: hidden; }
-.bar-fill { height: 6px; background: var(--accent); border-radius: var(--radius-pill); }
-.bar-row .amount { font-size: 11px; color: var(--text-muted); text-align: right; font-variant-numeric: tabular-nums; }
-
-/* ── Meter list (regime scores) ─────────────────────────────────────── */
-.meter-row { margin: 10px 0; }
-.meter-row .meter-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
-.meter-row .meter-head .name { color: var(--text-secondary); }
-.meter-row .meter-head .score { font-weight: 700; font-variant-numeric: tabular-nums; }
-.meter-track { height: 6px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--text-muted) 16%, transparent); overflow: hidden; }
-.meter-fill { height: 6px; border-radius: var(--radius-pill); }
-
-/* ── Alerts ──────────────────────────────────────────────────────────── */
-.alert-row { display: flex; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--border); }
-.alert-row:last-child { border-bottom: none; }
-.alert-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
-.alert-dot.Critical { background: var(--critical); }
-.alert-dot.Important { background: var(--warning); }
-.alert-dot.Informational { background: var(--text-muted); }
-.alert-row .body { font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
-.alert-row .tier-label { font-weight: 700; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; margin-right: 6px; }
-.alert-row .tier-label.Critical { color: var(--critical); }
-.alert-row .tier-label.Important { color: var(--warning); }
-.alert-row .tier-label.Informational { color: var(--text-muted); }
-
-/* ── Catalysts / list rows ──────────────────────────────────────────── */
-.list-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 12.5px; }
-.list-row:last-child { border-bottom: none; }
-.list-row .left { color: var(--text-secondary); }
-.list-row .left b { color: var(--text-primary); }
-.list-row .right { color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.list-row.stacked { display: block; }
-.list-row.stacked .list-row-main { display: flex; justify-content: space-between; gap: 10px; }
-.list-row-sub { font-size: 11px; color: var(--text-muted); margin-top: 3px; font-variant-numeric: tabular-nums; }
-
-/* ── News ────────────────────────────────────────────────────────────── */
-.news-row { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.news-row:last-child { border-bottom: none; }
-.news-row .news-title { font-size: 13.5px; font-weight: 500; line-height: 1.4; }
-.news-row .news-meta { font-size: 11.5px; color: var(--text-muted); margin-top: 4px; }
-.news-row .news-meta .tkr { font-weight: 700; color: var(--text-secondary); }
-
-/* ── Narrative box ───────────────────────────────────────────────────── */
-.narrative { font-size: 13px; line-height: 1.7; color: var(--text-secondary); background: var(--accent-wash); border-left: 3px solid var(--accent); padding: 10px 14px; border-radius: 0 10px 10px 0; margin-top: 12px; }
-
-.footer { text-align: center; color: var(--text-muted); font-size: 11.5px; margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--border); line-height: 1.7; }
-
-.empty { color: var(--text-muted); font-size: 12.5px; font-style: italic; }
-
-@media (max-width: 600px) {
-  .hero { grid-template-columns: 1fr 1fr; }
-  .hero-figure { grid-column: 1 / -1; }
-  .shell { padding: 14px 12px 48px; }
-  .bar-row { grid-template-columns: 90px 1fr 46px; }
-  /* Holdings table has 8 columns — too many to fit 375px even after the
-     overflow fixes above, so let it scroll horizontally within its own
-     card rather than widen the page. */
-  .card > table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
-}
+@media print { button, nav { display: none; } }

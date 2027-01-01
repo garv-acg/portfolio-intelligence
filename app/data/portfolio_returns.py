@@ -54,6 +54,10 @@ def _fetch_prices_range(ticker: str, start: date, end: date) -> pd.Series:
             adj = payload["indicators"].get("adjclose", [{}])
             adjclose = adj[0].get("adjclose") if adj else None
             closes = adjclose if adjclose else payload["indicators"]["quote"][0]["close"]
+            # Yahoo can leave the latest day empty for a while after the close.
+            live = payload.get("meta", {}).get("regularMarketPrice")
+            if closes and closes[-1] is None and live:
+                closes = closes[:-1] + [live]
             series = pd.Series(
                 closes,
                 index=[pd.Timestamp(t, unit="s", tz="UTC").date() for t in timestamps],
@@ -237,3 +241,39 @@ def compute_portfolio_returns(today: Optional[date] = None) -> dict[str, Optiona
             results[name] = None
 
     return results
+
+
+def daily_comparison(today: Optional[date] = None, days: int = 365, benchmark: str = "SPY") -> list[dict]:
+    """Cumulative return of the portfolio and the benchmark at each trading day's close.
+
+    Chains one-day returns using the shares held at the previous close, so buys
+    do not count as gains. Returns [] if any price is unavailable.
+    """
+    today = today or date.today()
+    txns = load_transactions()
+    if txns.empty:
+        return []
+    start = today - timedelta(days=days)
+    bench = _fetch_prices_range(benchmark, start, today)
+    dates = [d for d in bench.index if start <= d <= today]
+    prices = {t: _fetch_prices_range(t, start - timedelta(days=10), today)
+              for t in txns["ticker"].str.upper().unique()}
+    if len(dates) < 2:
+        return []
+
+    out = [{"date": dates[0].isoformat(), "portfolio": 0.0, "spy": 0.0}]
+    growth = 1.0
+    for prev, day in zip(dates, dates[1:]):
+        held = holdings_on(txns, prev)
+        if held:
+            before = _portfolio_value(held, prices, prev)
+            after = _portfolio_value(held, prices, day)
+            if not before or after is None:
+                return []
+            growth *= after / before
+        out.append({
+            "date": day.isoformat(),
+            "portfolio": round((growth - 1) * 100, 2),
+            "spy": round((float(bench[day]) / float(bench[dates[0]]) - 1) * 100, 2),
+        })
+    return out

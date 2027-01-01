@@ -29,7 +29,7 @@ from app.data.earnings import get_upcoming_earnings, get_earnings_preview
 from app.data.sec_filings import get_sec_filings
 from app.data.alert_engine import latest_alerts, build_alerts, save_alerts
 from app.data.holdings_monitor import build_holdings_change_monitor
-from app.data.portfolio_returns import compute_portfolio_returns
+from app.data.portfolio_returns import compute_portfolio_returns, daily_comparison
 from app.data.regime_engine import infer_cross_asset_regime
 from app.data.market_workbench import macro_dashboard
 from app.data.morning_brief_engine import build_morning_brief
@@ -2290,6 +2290,12 @@ def _write_dashboard_data(
         "news": portfolio_news_rows,
         "global_news": global_development_rows,
     }
+
+    try:
+        dashboard["comparison"] = daily_comparison()
+    except Exception as exc:
+        print(f"[dashboard] S&P comparison unavailable: {exc}")
+        dashboard["comparison"] = []
 
     (SITE_DATA_DIR / "latest.json").write_text(json.dumps(dashboard, indent=2), encoding="utf-8")
 
